@@ -1,11 +1,12 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.3"
+local VERSION = "v0.0.4"
 
 local function mount(playerGui, iconId)
-	if playerGui:FindFirstChild("OLO") then
-		return
+	local previous = playerGui:FindFirstChild("OLO")
+	if previous then
+		previous:Destroy()
 	end
 
 	local id = (iconId or ""):match("%d+")
@@ -148,13 +149,15 @@ local function mount(playerGui, iconId)
 						Name = "OLOBoxBounds", Anchored = true, Transparency = 1,
 						CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
 					})
-					create("SelectionBox", proxy, {
-						Adornee = proxy, Color3 = accent, SurfaceTransparency = 1, LineThickness = 0.025,
+					create("BoxHandleAdornment", proxy, {
+						Name = "Bounds", Adornee = proxy, Color3 = accent,
+						AlwaysOnTop = true, ZIndex = 1, Transparency = 0.75,
 					})
 					overlays.box[model] = proxy
 				end
 				local bounds, size = model:GetBoundingBox()
 				proxy.Size = size
+				proxy.Bounds.Size = size
 				proxy.CFrame = bounds
 				proxy.Parent = workspace
 			end
@@ -164,7 +167,7 @@ local function mount(playerGui, iconId)
 					tag = create("BillboardGui", gui, {
 						Name = "OLONameTag", Size = UDim2.fromOffset(240, 72),
 						StudsOffsetWorldSpace = Vector3.new(0, 3, 0),
-						AlwaysOnTop = false,
+						AlwaysOnTop = true,
 					})
 					local text = label(tag, "", 0, 72, 14, white, true)
 					text.TextXAlignment = Enum.TextXAlignment.Center
@@ -172,6 +175,17 @@ local function mount(playerGui, iconId)
 					overlays.name[model] = tag
 				end
 				tag.Adornee = target.head
+				local camera = workspace.CurrentCamera
+				if camera then
+					-- Perspective follows camera depth and field of view, not player distance.
+					local depth = -camera.CFrame:PointToObjectSpace(target.head.Position).Z
+					local scale = math.clamp(50 / math.max(depth, 1)
+						* math.tan(math.rad(35)) / math.tan(math.rad(camera.FieldOfView / 2)), 0.35, 1.5)
+					tag.Enabled = depth > 0
+					tag.Size = UDim2.fromOffset(240 * scale, 72 * scale)
+					tag.Label.Size = UDim2.fromScale(1, 1)
+					tag.Label.TextSize = 14 * scale
+				end
 				local lines = {}
 				if enabled.name then
 					local player = target.player
