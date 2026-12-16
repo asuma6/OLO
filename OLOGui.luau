@@ -1,4 +1,4 @@
-local VERSION = "v0.0.1"
+local VERSION = "v0.0.2"
 
 local function mount(playerGui, iconId)
 	if playerGui:FindFirstChild("OLO") then
@@ -89,11 +89,132 @@ local function mount(playerGui, iconId)
 		ScrollBarImageColor3 = accent,
 	})
 
+	local runService = game:GetService("RunService")
+	local collection = game:GetService("CollectionService")
+	local testMode = runService:IsStudio()
+	local enabled = {box = false, name = false}
+	local overlays = {box = {}, name = {}}
+	local frameConnection
+
+	local function clear(kind)
+		for model, overlay in pairs(overlays[kind]) do
+			overlay:Destroy()
+			overlays[kind][model] = nil
+		end
+	end
+
+	local function updateOverlays()
+		local targets = {}
+		for _, model in ipairs(collection:GetTagged("OLOTestCharacter")) do
+			local humanoid = model:IsA("Model") and model:FindFirstChildOfClass("Humanoid")
+			local head = humanoid and model:FindFirstChild("Head")
+			if head and head:IsA("BasePart") and model:IsDescendantOf(workspace) then
+				targets[model] = head
+			end
+		end
+		for kind, instances in pairs(overlays) do
+			for model, overlay in pairs(instances) do
+				if not targets[model] then
+					overlay:Destroy()
+					instances[model] = nil
+				end
+			end
+		end
+		for model, head in pairs(targets) do
+			if enabled.box then
+				local proxy = overlays.box[model]
+				if not proxy then
+					proxy = create("Part", nil, {
+						Name = "OLOBoxBounds", Anchored = true, Transparency = 1,
+						CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
+					})
+					create("SelectionBox", proxy, {
+						Adornee = proxy, Color3 = accent, SurfaceTransparency = 1, LineThickness = 0.025,
+					})
+					overlays.box[model] = proxy
+				end
+				local bounds, size = model:GetBoundingBox()
+				proxy.Size = size
+				proxy.CFrame = bounds
+				proxy.Parent = workspace
+			end
+			if enabled.name then
+				local tag = overlays.name[model]
+				if not tag then
+					tag = create("BillboardGui", gui, {
+						Name = "OLONameTag", Size = UDim2.fromOffset(180, 28),
+						StudsOffsetWorldSpace = Vector3.new(0, 2, 0),
+						AlwaysOnTop = false,
+					})
+					local text = label(tag, "", 0, 28, 15, Color3.new(1, 1, 1), true)
+					text.TextXAlignment = Enum.TextXAlignment.Center
+					overlays.name[model] = tag
+				end
+				tag.Adornee = head
+				local player = game:GetService("Players"):GetPlayerFromCharacter(model)
+				tag.Label.Text = player and player.Name or model.Name
+			end
+		end
+	end
+
+	local function setVisual(kind, active)
+		enabled[kind] = active
+		if not active then
+			clear(kind)
+		end
+		if enabled.box or enabled.name then
+			updateOverlays()
+			if not frameConnection then
+				frameConnection = runService.RenderStepped:Connect(updateOverlays)
+			end
+		elseif frameConnection then
+			frameConnection:Disconnect()
+			frameConnection = nil
+		end
+	end
+
+	gui.Destroying:Connect(function()
+		if frameConnection then
+			frameConnection:Disconnect()
+		end
+		clear("box")
+		clear("name")
+	end)
+
+	local function visualToggle(page, title, kind, y)
+		local button = create("TextButton", page, {
+			Name = kind, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+			BackgroundColor3 = background, BorderSizePixel = 0, Text = "",
+			AutoButtonColor = testMode, Active = testMode, Selectable = testMode,
+		})
+		finish(button, 6)
+		label(button, title, 0, 38, 15, white, false).Position = UDim2.fromOffset(10, 0)
+		local status = label(button, "OFF", 0, 38, 13, muted, true)
+		status.Size = UDim2.new(1, -10, 0, 38)
+		status.TextXAlignment = Enum.TextXAlignment.Right
+		button.Activated:Connect(function()
+			if testMode then
+				setVisual(kind, not enabled[kind])
+				status.Text = enabled[kind] and "ON" or "OFF"
+				status.TextColor3 = enabled[kind] and accent or muted
+			end
+		end)
+	end
+
+
 	-- Add a builder to this list for each new page.
 	local pages = {
 		{name = "Home", build = function(page)
 			label(page, "Welcome to OLO", 10, 30, 20, white, true)
 			label(page, "Select a tab to explore. Tap the OLO icon to hide or reopen this window.", 42, 68, 15, muted, false)
+		end},
+		{name = "Visuals", height = 148, build = function(page)
+			label(page, "ESP", 4, 24, 16, white, true)
+			visualToggle(page, "3D Box", "box", 32)
+			visualToggle(page, "Name Tag", "name", 78)
+			if not testMode then
+				label(page, "Available in Studio tests.", 120, 24, 13, muted, false)
+			end
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)
@@ -125,7 +246,7 @@ local function mount(playerGui, iconId)
 			Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 2),
 		})
 		local page = create("Frame", body, {
-			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, 114),
+			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, spec.height or 114),
 		})
 		spec.build(page)
 		tabs[i] = {button = button, bar = bar, page = page}
