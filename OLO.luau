@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.7"
+local VERSION = "v0.0.8"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -219,6 +219,125 @@ local function mount(playerGui, iconId)
 		end
 		return count
 	end
+	-- Keep native Mouse values available when correction is disabled.
+	local function installModuleMouseHook()
+		local module = storage:FindFirstChild("Mouse")
+		if not module or not module:IsA("ModuleScript") or type(getrawmetatable) ~= "function" then return false end
+		local ok, api = pcall(require, module)
+		if not ok or type(api) ~= "table" then return false end
+		env.__OLOModuleMouse = env.__OLOModuleMouse or {}
+		if env.__OLOModuleMouse[api] then return true end
+		local mt = getrawmetatable(api)
+		if type(mt) ~= "table" or type(mt.__index) ~= "function" then return false end
+		local native, present = {}, {}
+		local keys = {Hit = true, Target = true, Origin = true, UnitRay = true}
+		local originalIndex, originalWrite = mt.__index, mt.__newindex
+		local success, err = pcall(function()
+			if type(setreadonly) == "function" then setreadonly(mt, false) end
+			mt.__index = function(self, key)
+				local state = currentAim()
+				local character = players.LocalPlayer.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				if state and state.position and root then
+					local direction = state.position - root.Position
+					if key == "Hit" then return CFrame.new(state.position) end
+					if key == "Target" then return state.part end
+					if direction.Magnitude > 0.001 then
+						if key == "Origin" then return CFrame.lookAt(root.Position, state.position) end
+						if key == "UnitRay" then return Ray.new(root.Position, direction.Unit) end
+					end
+				end
+				if keys[key] and present[key] then return native[key] end
+				return originalIndex(self, key)
+			end
+			mt.__newindex = function(self, key, value)
+				if keys[key] then native[key], present[key] = value, true; return end
+				if type(originalWrite) == "function" then return originalWrite(self, key, value) end
+				if type(originalWrite) == "table" then originalWrite[key] = value; return end
+				rawset(self, key, value)
+			end
+			for key in pairs(keys) do
+				local value = rawget(api, key)
+				if value ~= nil then native[key], present[key] = value, true; rawset(api, key, nil) end
+			end
+		end)
+		if not success then
+			pcall(function() mt.__index, mt.__newindex = originalIndex, originalWrite end)
+			warn("OLO module Mouse: " .. tostring(err))
+			return false
+		end
+		env.__OLOModuleMouse[api] = true
+		return true
+	end
+	local moduleMouseReady = installModuleMouseHook()
+
+	-- Only redirect aim arguments belonging to the equipped tool or gun remotes.
+	-- The callback is replaced on reload so installed hooks use current code.
+	env.__OLORedirect = function(remote, args)
+		local state = currentAim()
+		if not state or not state.position then return false end
+		local character = players.LocalPlayer.Character
+		local tool = character and character.FindFirstChildOfClass(character, "Tool")
+		local root = character and character.FindFirstChild(character, "HumanoidRootPart")
+		if not tool or not root then return false end
+		local name = remote.Name
+		if name == "CommE" or name == "CommF_" then return false end
+		local gun = name == "RE/ShootGunEvent" or name == "RemoteFunctionShoot" or name == "ShootFunction"
+		local isUnder = remote.IsDescendantOf
+		local toolRemote = isUnder(remote, tool) and (name == "RemoteEvent" or name == "RemoteFunction" or name == "LeftClickRemote")
+		if not gun and not toolRemote then return false end
+		if type(args[1]) == "string" then
+			local command = string.lower(args[1])
+			if command == "f" or command == "soru" or command == "flashstep" or command == "m1" or command == "tap" or command == "leftclick" then return false end
+		end
+		local raw = state.rawPosition
+		if not raw then return false end
+		local function isTarget(value)
+			return value.X == value.X and value.Y == value.Y and value.Z == value.Z
+				and (value - root.Position).Magnitude > 10
+				and ((value - raw).Magnitude <= 125 or (value - state.position).Magnitude <= 35)
+		end
+		local changed = false
+		local function rewrite(values, count, depth)
+			for key, value in pairs(values) do
+				if key ~= "n" and (not count or type(key) == "number" and key >= 1 and key <= count) then
+					if typeof(value) == "Vector3" and isTarget(value) then
+						values[key], changed = state.position, true
+					elseif typeof(value) == "CFrame" and isTarget(value.Position) then
+						local direction = state.position - root.Position
+						values[key] = direction.Magnitude > 0.001 and CFrame.lookAt(state.position, state.position + direction) or CFrame.new(state.position)
+						changed = true
+					elseif gun and type(value) == "table" and depth < 3 then
+						local copy = table.clone(value)
+						rewrite(copy, nil, depth + 1)
+						values[key] = copy
+					end
+				end
+			end
+		end
+		rewrite(args, args.n, 0)
+		if changed then state.remoteWrites = (state.remoteWrites or 0) + 1 end
+		return changed
+	end
+	if not env.__OLORemoteHook and type(hookmetamethod) == "function" and type(newcclosure) == "function"
+		and type(checkcaller) == "function" and type(getnamecallmethod) == "function" then
+		local ok, err = pcall(function()
+			local original
+			original = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+				local method = getnamecallmethod()
+				local state = env.__OLOAim
+				if not checkcaller() and typeof(self) == "Instance" and state and state.active
+					and (method == "FireServer" or method == "InvokeServer") then
+					local args = table.pack(...)
+					local success, changed = pcall(env.__OLORedirect, self, args)
+					if type(setnamecallmethod) == "function" then setnamecallmethod(method) end
+					if success and changed then return original(self, table.unpack(args, 1, args.n)) end
+				end
+				return original(self, ...)
+			end))
+		end)
+		if ok then env.__OLORemoteHook = true else warn("OLO remote hook: " .. tostring(err)) end
+	end
 	local positionHookCount = installPositionHooks()
 	local movesetReady = installMovesetHook()
 	local retryAt = os.clock() + 5
@@ -230,11 +349,14 @@ local function mount(playerGui, iconId)
 	end))
 	table.insert(aimConnections, runService.RenderStepped:Connect(function()
 		aim.active = false
+		local rawOk, rawHit = pcall(function() return mouse.Hit end)
+		aim.rawPosition = rawOk and typeof(rawHit) == "CFrame" and rawHit.Position or nil
 		aim.position = nil
 		aim.part = nil
 		targetName = "None"
 		if os.clock() >= retryAt then
 			retryAt = os.clock() + 5
+			if not moduleMouseReady then moduleMouseReady = installModuleMouseHook() end
 			if not movesetReady then movesetReady = installMovesetHook() end
 			positionHookCount = installPositionHooks()
 		end
@@ -255,7 +377,7 @@ local function mount(playerGui, iconId)
 		local charging = heldSkill and holding and holding:IsA("BoolValue") and holding.Value
 		if not pressing and not charging then heldSkill = false end
 		local casting = pressing or charging or os.clock() - releasedAt < 0.45
-		local available = hookCount > 0 or movesetReady or positionHookCount > 0
+		local available = hookCount > 0 or movesetReady or positionHookCount > 0 or moduleMouseReady or env.__OLORemoteHook == true
 		-- Discover targets while idle; gate attack correction separately.
 		if aim.enabled and origin and humanoid and humanoid.Health > 0 then
 			local closest = 1500
@@ -288,7 +410,9 @@ local function mount(playerGui, iconId)
 				or ("Mouse: " .. (hookCount > 0 and "ready" or "unavailable")
 				.. " | Moveset: " .. (movesetReady and "ready" or "unavailable")
 				.. "\nTarget: " .. targetName .. " | Active: " .. tostring(aim.active)
-				.. "\nPosition hooks: " .. positionHookCount .. " | Applied: " .. (aim.positionReads or 0))
+				.. "\nPosition hooks: " .. positionHookCount .. " | Applied: " .. (aim.positionReads or 0)
+				.. "\nModule Mouse: " .. tostring(moduleMouseReady) .. " | Remote: " .. tostring(env.__OLORemoteHook == true)
+				.. " | Rewrites: " .. (aim.remoteWrites or 0))
 		end
 	end))
 
@@ -475,7 +599,7 @@ local function mount(playerGui, iconId)
 			visualToggle(page, "Health", "health", 124)
 			visualToggle(page, "Distance", "distance", 170)
 		end},
-		{name = "Combat", height = 250, build = function(page)
+		{name = "Combat", height = 278, build = function(page)
 			label(page, "Silent Aim (experimental)", 0, 26, 16, white, true)
 			local function toggle(title, key, y)
 				local button = create("TextButton", page, {
@@ -494,8 +618,8 @@ local function mount(playerGui, iconId)
 			end
 			toggle("Silent Aim", "enabled", 32)
 			toggle("Linear prediction", "prediction", 78)
-			aimStatus = label(page, "Checking hooks...", 126, 52, 13, accent, false)
-			label(page, "Z / X / C / V only. Nearest player within 1500 studs, including behind you. F and movement inputs bypass aim. Allies are not filtered yet.", 180, 68, 12, muted, false)
+			aimStatus = label(page, "Checking hooks...", 126, 80, 13, accent, false)
+			label(page, "Z / X / C / V only. Nearest player within 1500 studs, including behind you. F and movement inputs bypass aim. Allies are not filtered yet.", 208, 68, 12, muted, false)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)
