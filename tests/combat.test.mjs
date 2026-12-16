@@ -250,10 +250,43 @@ return true
 `);
 });
 
-test('English presentation uses original runtime labels without translation listeners', () => {
- assert.ok(!vendor.includes('Session.Bind(ScreenGui.DescendantAdded, localizeControl)'));
- assert.ok(!main.match(/[ぁ-んァ-ヶ一-龯]/));
+test('bilingual presentation keeps internal runtime values and exposes its UI for localization', () => {
+ assert.ok(vendor.includes('GetUI = function()'));
+ assert.ok(main.includes('local language = "en"'));
+ assert.ok(main.includes('language == "en" and "ja" or "en"'));
  assert.ok(vendor.includes('.. ": Hide"'));
+ assert.ok(!main.includes('Your Roblox headshot'));
+});
+
+test('language switches preserve source strings through synchronous Text change events', async () => {
+ await checkLuau('language-events', `
+${between(main, 'local language = "en"', '\tlocal function create(class, parent, props)')}
+local handlers={}
+local node=setmetatable({ClassName='TextLabel',sourceText='Language: English'}, {
+ __index=function(t,k) if k=='Text' then return t.sourceText end end,
+ __newindex=function(t,k,v)
+  if k=='Text' then rawset(t,'sourceText',v); for _,fn in ipairs(handlers) do fn() end
+  else rawset(t,k,v) end
+ end,
+})
+function node:GetPropertyChangedSignal()
+ return {Connect=function(_,fn) table.insert(handlers,fn); return {Disconnect=function() end} end}
+end
+registerText(node)
+language='ja'; refreshLanguage(); assert(node.Text=='言語: 日本語')
+node.Text='Headshot unavailable. Reopen OLO to retry.'
+assert(node.Text=='顔画像を取得できません。OLOを開き直してください。')
+language='en'; refreshLanguage(); assert(node.Text=='Headshot unavailable. Reopen OLO to retry.')
+language='ja'; refreshLanguage()
+assert(translate('Welcome, Alice')=='ようこそ、Alice')
+assert(translate('Target: English')=='対象: English')
+assert(translate('Fly error: bad input')=='飛行エラー: bad input')
+assert(translate('Players (2)\\nAlice (@Alice)\\nEnglish (@English)')=='プレイヤー（2）\\nAlice (@Alice)\\nEnglish (@English)')
+assert(translate('Silent: Safe (Typing)')=='照準補正: 一時停止（文字入力中）')
+assert(translate('Silent Aim: ON')=='照準補正: ON')
+assert(translate('3D Prediction: OFF')=='3D予測: OFF')
+return true
+`);
 });
 
 for (const first of ['ESP', 'Combat']) {
@@ -268,7 +301,7 @@ local function signal()
 end
 local nodes={}
 local Instance={new=function(class)
- local n={ClassName=class, children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(),
+ local n={ClassName=class, children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(), Focused=signal(),
   AbsoluteSize={X=1920,Y=1080}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
@@ -361,7 +394,10 @@ local standbyReason='Disabled'
 local combatErrorCount=0
 local function isBypassedActionNow() return false end
 local function resetCombatInput() end
-local ScreenGui={Enabled=true}
+local runtimeCaption=Instance.new('TextLabel'); runtimeCaption.Text='Focus Target'
+local runtimeValue=Instance.new('TextButton'); runtimeValue.Text='Always'
+local runtimeControls={runtimeCaption,runtimeValue}
+local ScreenGui={Enabled=true,DescendantAdded=signal(),GetDescendants=function() return runtimeControls end}
 local alive,shown=true,false
 local Session={IsAlive=function() return alive end, Stop=function() alive=false end}
 local function refreshMenuUI() end
@@ -390,7 +426,7 @@ assert(home:FindFirstChild('AvatarPreview').ClassName=='ImageLabel')
 assert(home:FindFirstChild('AvatarStatus').Text=='Loading headshot...')
 pendingTasks[1]()
 assert(home:FindFirstChild('AvatarPreview').Image=='rbxthumb://test-headshot')
-assert(home:FindFirstChild('AvatarStatus').Text=='Your Roblox headshot')
+assert(home:FindFirstChild('AvatarStatus').Text=='' and not home:FindFirstChild('AvatarStatus').Visible)
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
 local flySection=body:FindFirstChild('Combat'):FindFirstChild('FlySection')
 local flyButton=flySection:FindFirstChild('Enabled')
@@ -400,7 +436,15 @@ flyButton.MouseButton2Click:Fire()
 assert(flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▼')
 assert(flySection:FindFirstChild('OptionsHint').Position.Y.Offset==194)
 local speed=flyOptions:FindFirstChild('Speed'):FindFirstChild('Value')
-speed.Text='120'; speed.FocusLost:Fire()
+assert(flyOptions:FindFirstChild('Speed').ClassName=='Frame')
+assert(speed.TextEditable and speed.Active and speed.ZIndex==2)
+speed.Focused:Fire(); speed.focused=false; speed.Text='120'
+render:Fire(1/60); assert(speed.Text=='120')
+speed.focused=true; speed.FocusLost:Fire(); speed.focused=false
+assert(speed.Text=='120')
+local speedRow=flyOptions:FindFirstChild('Speed')
+speedRow:FindFirstChild('Increase').Activated:Fire(); assert(speed.Text=='130')
+speedRow:FindFirstChild('Decrease').Activated:Fire(); assert(speed.Text=='120')
 flyButton.Activated:Fire(); render:Fire(1/60)
 -- Enabled before spawn remains enabled and waits for a character.
 local firstChar,firstRoot,firstHum=character(); player.Character=firstChar
@@ -456,7 +500,15 @@ roster={player}; playerService.PlayerRemoving:Fire(visitor)
 assert(not string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'Visitor',1,true))
 pingFail=true; render:Fire(0.5); assert(hud:FindFirstChild('Ping').Text=='Ping: unavailable'); pingFail=false
 hudOptions:FindFirstChild('FPS').Activated:Fire()
-assert(hud:FindFirstChild('Ping').Position.Y.Offset==40)
+assert(hud:FindFirstChild('Ping').Position.Y.Offset==0)
+assert(hud.BackgroundTransparency==1 and not hud:FindFirstChild('UIStroke'))
+assert(hud:FindFirstChild('DragHandle').Text=='')
+for _,child in ipairs(hud.children) do
+ assert(child.ClassName~='UICorner' and child.ClassName~='UIStroke')
+ if child.ClassName=='TextLabel' or child.ClassName=='TextButton' or child.ClassName=='ScrollingFrame' then
+  assert(child.BackgroundTransparency==1)
+ end
+end
 assert(requests==0 and not Config.Silent.Enabled and not Config.ESP.Enabled)
 local visualOptions=visual:FindFirstChild('FeatureOptions')
 local combatOptions=combatPage:FindFirstChild('FeatureOptions')
@@ -522,6 +574,21 @@ assert(shown and requests==1)
 visual:FindFirstChild('Enabled').Activated:Fire()
 assert(not Config.ESP.Enabled and not Config.Silent.Enabled)
 local configPage=body:FindFirstChild('Settings')
+local languageButton=configPage:FindFirstChild('Language')
+languageButton.Activated:Fire(); render:Fire(1/60)
+assert(languageButton.Text=='言語: 日本語' and tabs:FindFirstChild('Home').Text=='ホーム')
+assert(runtimeCaption.Text=='固定する対象' and runtimeValue.Text=='常時' and Config.Silent.Mode=='Always')
+assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
+assert(visual:FindFirstChild('OptionsHint').Text=='プレイヤーESPを右クリックしてオプションを開閉します。')
+local lateCaption=Instance.new('TextLabel'); lateCaption.Text='Predict X'
+ScreenGui.DescendantAdded:Fire(lateCaption); assert(lateCaption.Text=='X方向の予測')
+runtimeValue.Text='Hold'; render:Fire(1/60); assert(runtimeValue.Text=='押している間')
+assert(string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'プレイヤー（1）',1,true))
+assert(string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'テスト利用者 (@OLOTester)',1,true))
+languageButton.Activated:Fire(); render:Fire(1/60)
+assert(languageButton.Text=='Language: English' and tabs:FindFirstChild('Home').Text=='Home')
+assert(runtimeCaption.Text=='Focus Target' and runtimeValue.Text=='Hold' and lateCaption.Text=='Predict X')
+assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='Speed (studs/s)')
 local saveConfig=configPage:FindFirstChild('SaveConfig')
 local loadConfig=configPage:FindFirstChild('LoadConfig')
 local configStatus=configPage:FindFirstChild('ConfigStatus')
@@ -566,7 +633,7 @@ end
 -- HUD remains draggable while the main window is closed and its position is restored.
 local oldHUDX=hud.Position.X.Offset
 panel.Visible=false
-dragFrom(hud:FindFirstChild('DragHandle'),0,0,-200,50)
+dragFrom(hud:FindFirstChild('Ping'),0,0,-200,50)
 assert(hud.Position.X.Offset==oldHUDX-200 and hud.Position.Y.Offset==62)
 saveConfig.Activated:Fire()
 hudButton.Activated:Fire(); hudOptions:FindFirstChild('FPS').Activated:Fire()
@@ -575,6 +642,17 @@ hud.Position=UDim2.fromOffset(0,0)
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(hud.Visible and not hud:FindFirstChild('FPS').Visible and speed.Text=='120')
 assert(hud.Position.X.Offset==oldHUDX-200 and hud.Position.Y.Offset==62)
+-- Language round-trips with the config, including labels created by the runtime.
+languageButton.Activated:Fire(); saveConfig.Activated:Fire()
+languageButton.Activated:Fire(); loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(languageButton.Text=='言語: 日本語' and runtimeCaption.Text=='固定する対象')
+languageButton.Activated:Fire(); saveConfig.Activated:Fire()
+-- Invalid language rejects the entire load before runtime settings change.
+local languageText=shared.__OLOConfigs['OLO-config-12345.json']
+encodedValues[tonumber(languageText)].language='invalid'; Config.ESP.MaxDistance=500
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+encodedValues[tonumber(languageText)].language='en'; loadConfig.Activated:Fire()
+assert(Config.ESP.MaxDistance==3250)
 -- Invalid added options must reject the entire load before runtime settings change.
 local currentText=shared.__OLOConfigs['OLO-config-12345.json']
 encodedValues[tonumber(currentText)].features.Fly.Speed=0/0
@@ -582,7 +660,7 @@ Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 encodedValues[tonumber(currentText)].features.Fly.Speed=120
 -- Old schema-1 files without Fly/HUD fields remain loadable.
-encodedValues[tonumber(currentText)].features=nil; encodedValues[tonumber(currentText)].hud=nil
+encodedValues[tonumber(currentText)].features=nil; encodedValues[tonumber(currentText)].hud=nil; encodedValues[tonumber(currentText)].language=nil
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
 local visible=panel.Visible
 -- Dragging the launcher must not toggle the window on release.

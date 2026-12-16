@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.15"
+local VERSION = "v0.0.16"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -13,10 +13,138 @@ local function mount(playerGui, iconId)
 	local white = Color3.fromHex("F1FAF8")
 	local muted = Color3.fromHex("A0B6B1")
 	local line = Color3.fromHex("243833")
+	-- Keep source strings so switching languages never translates user names or setting values.
+	local language = "en"
+	local translations = {
+		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定",
+		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
+		["Box Style"]="枠の種類", Corner="四隅", Off="非表示",
+		["Chams Highlights"]="ハイライト", ["Health Bar"]="体力バー", Skeleton="骨格",
+		Tracers="トレーサー", ["Offscreen Arrows"]="画面外の矢印", ["Hide Allies / Team"]="味方を非表示",
+		["Max Distance"]="最大距離", ["Name & Level"]="名前・レベル", ["Health Text"]="体力の数値",
+		["Distance (m)"]="距離（m）", ["Bounty / Safe / Ken"]="懸賞金・安全地帯・見聞色",
+		["Fruit / Tool"]="果実・装備", ["Show SafeZone"]="安全地帯を表示",
+		["Click to change. Max Distance: 250 to 20000, in steps of 250."]="クリックで変更。最大距離は250〜20000（250刻み）。",
+		["FPS Counter"]="FPSカウンター", Ping="通信遅延", ["Player List"]="プレイヤー一覧",
+		["3D Prediction"]="3D予測", ["Combat Settings"]="戦闘の詳細設定",
+		["Combat runtime not loaded."]="戦闘機能は未読込です。",
+		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
+		["Speed (studs/s)"]="速度（studs/秒）",
+		["WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s."]="WASD: カメラ方向へ移動。Space: 上昇。左Ctrl: 下降。速度: 1〜300 studs/秒。",
+		["Save / Load Configuration"]="設定の保存・読み込み", ["Save Config"]="設定を保存", ["Load Config"]="設定を読み込む",
+		["Language: English"]="言語: 日本語",
+		["Save all feature options and positions, including Fly and HUD. Loading restores the saved ON/OFF states."]="飛行・HUDを含む設定と位置を保存します。読み込み時は保存したON/OFF状態に戻ります。",
+		["Busy. Please wait."]="処理中です。お待ちください。",
+		["Cannot load runtime. Check your connection."]="機能を読み込めません。接続を確認してください。",
+		["Configuration saved to file."]="設定をファイルに保存しました。",
+		["Saved for this session (filesystem unavailable)."]="このセッション内に保存しました（ファイル保存非対応）。",
+		["No saved configuration. Save one first."]="保存された設定がありません。先に保存してください。",
+		["Invalid configuration format or account mismatch."]="設定の形式またはアカウントが一致しません。",
+		["Configuration loaded."]="設定を読み込みました。",
+		["Loading headshot..."]="顔画像を読み込み中…", ["Headshot unavailable. Reopen OLO to retry."]="顔画像を取得できません。OLOを開き直してください。",
+		["Loading runtime..."]="機能を読み込み中…", ["Loading Player ESP..."]="プレイヤーESPを読み込み中…",
+		["Enable Silent Aim to start."]="照準補正をONにすると開始します。",
+		["Player ESP: OFF. Enable to start."]="プレイヤーESP: OFF。ONにすると開始します。",
+		Standby="待機", Unknown="不明", Connected="接続済み", Disconnected="未接続", None="なし",
+		Ready="準備完了", Disabled="無効", Stopped="停止中", Typing="文字入力中", Respawning="リスポーン中",
+		["No camera"]="カメラなし", ["Window unfocused"]="ウィンドウ非アクティブ", ["No Weapon"]="武器未装備",
+		["No eligible target"]="対象なし", ["Waiting for activation key"]="操作キー待ち", ["Focus target unavailable"]="固定対象を取得できません",
+		["F skill"]="Fスキル使用中", ["F skill holding"]="Fスキル保持中", ["Excluded action"]="対象外の操作",
+		["Movement/ability key"]="移動・能力キー操作中", ["Movement/skill release"]="移動・スキル解放直後",
+		["Fruit M1"]="果実の通常攻撃中", ["Fruit M1 release"]="果実の通常攻撃直後", ["Waiting for combat skill"]="戦闘スキル待ち",
+		["Update error"]="更新エラー", ["NPC Aim"]="NPCを照準中", ["Chat/Box"]="チャット入力中",
+		Dialogue="会話中", ["Menu Click"]="メニュー操作中", UI="画面を操作中", ["Dialogue/UI"]="会話・画面操作中",
+		Interact="操作対象を優先", ["Fruit/Drop"]="果実・ドロップを優先", ["NPC/Fruit"]="NPC・果実を優先", NPC="NPCを優先",
+		["Movement/skill bypass"]="移動・スキルによる一時停止",
+		["OLO / Combat"]="OLO / 戦闘", ["Silent Aim Core"]="照準補正の基本設定",
+		["3D Prediction (X/Y/Z)"]="3D予測（X/Y/Z）", Mode="動作モード", ["Silent Key"]="照準補正キー",
+		["Focus 1 Enemy"]="対象を1人に固定", ["Focus Target"]="固定する対象", ["Focus Key"]="対象固定キー",
+		["Safe NPC / Fruit"]="NPC・果実を優先", ["Auto Buso"]="武装色を自動使用", ["Skills (Z/X/C/V)"]="スキル（Z/X/C/V）",
+		["Guns & M1"]="銃・通常攻撃", ["Auto Face on Skill"]="スキル時に向く", HitPart="狙う部位", Priority="対象の優先順位",
+		["Sticky Lock"]="対象を維持", ["Team / Ally Check"]="味方を除外", ["Ignore SafeZone"]="安全地帯を除外",
+		["Use FOV Circle"]="視野範囲で制限", ["Show FOV"]="視野範囲を表示", ["Show Lead Dot"]="予測位置を表示",
+		["FOV Radius"]="視野範囲の半径", ["Auto Ping Lead"]="通信遅延を補正", ["Auto Gun Speed"]="弾速を自動取得",
+		["Gravity / Air Y"]="重力・空中を補正", ["Accel / Dash Lead"]="移動・加速を予測",
+		["Predict X"]="X方向の予測", ["Predict Y"]="Y方向の予測", ["Predict Z"]="Z方向の予測",
+		["Skill Speed"]="スキル速度", ["Cast Lead (ms)"]="発動の先読み（ms）", ["Hit Chance"]="命中率",
+		["Menu Key"]="メニューキー", ["Unload Script"]="機能を終了", Always="常時", Hold="押している間", Toggle="切り替え",
+		Chest="胸", RootPart="胴体の中心", ["Closest Body"]="最も近い部位", Crosshair="照準に近い順", Closest="距離が近い順",
+		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
+		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
+		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
+	}
+	local translate
+	translate = function(text)
+		if language == "en" then return text end
+		if translations[text] then return translations[text] end
+		local feature = text:match("^Right%-click (.-) to show or hide options%.$")
+		if feature then return translate(feature) .. "を右クリックしてオプションを開閉します。" end
+		local name = text:match("^Welcome, (.*)$")
+		if name then return "ようこそ、" .. name end
+		local days = text:match("^Account age: (%d+) days$")
+		if days then return "アカウント経過日数: " .. days .. "日" end
+		local membership = text:match("^Membership: (.*)$")
+		if membership then return "メンバーシップ: " .. (membership == "Premium" and "プレミアム" or "標準") end
+		local count = text:match("^Players %((%d+)%)")
+		if count then return "プレイヤー（" .. count .. "）" .. text:sub(#("Players (" .. count .. ")") + 1) end
+		local target, distance, suffix = text:match("^FOCUS: (.*) %((%d+)m%)(.*)$")
+		if target then return "固定: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+		target, distance, suffix = text:match("^Lock: (.*) %((%d+)m%)(.*)$")
+		if target then return "対象: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+		local hidden = text:match("^(.-): Hide$")
+		if hidden then return hidden .. ": 非表示" end
+		target = text:match("^FOCUS: (.*) %(Draw Weapon%)$")
+		if target then return "固定: " .. target .. "（武器未装備）" end
+		target = text:match("^FOCUS: (.*) %(Wait%)$")
+		if target then return "固定: " .. target .. "（待機）" end
+		local reason = text:match("^Silent: Safe %((.*)%)$")
+		if reason then return "照準補正: 一時停止（" .. translate(reason) .. "）" end
+		-- Translate only structured UI fields, preserving names, raw errors and file paths.
+		if text:find("\n", 1, true) then
+			local parts = {}; for part in (text .. "\n"):gmatch("(.-)\n") do table.insert(parts, translate(part)) end
+			return table.concat(parts, "\n")
+		end
+		if text:find(" | ", 1, true) then
+			local parts = {}; for part in (text .. " | "):gmatch("(.-) | ") do table.insert(parts, translate(part)) end
+			return table.concat(parts, " | ")
+		end
+		local key, value = text:match("^(.-): (.*)$")
+		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
+			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
+			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測",
+			File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
+		if key and fields[key] then
+			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
+			return fields[key] .. ": " .. (raw and value or translate(value))
+		end
+		if text == "unavailable" then return "取得不可" end
+		return text
+	end
+	local textRecords = {}
+	local textConnections = {}
+	local function refreshText(record)
+		local control = record.control
+		if record.updating or (control.Text == record.output and record.language == language) then return end
+		if control.Text ~= record.output then record.source = control.Text end
+		local output = translate(record.source)
+		record.output = output; record.language = language
+		if control.Text ~= output then record.updating = true; control.Text = output; record.updating = false end
+	end
+	local function registerText(control)
+		if control.ClassName ~= "TextLabel" and control.ClassName ~= "TextButton" then return end
+		local record = {control = control, source = control.Text, output = control.Text}
+		table.insert(textRecords, record)
+		table.insert(textConnections, control:GetPropertyChangedSignal("Text"):Connect(function() refreshText(record) end))
+		refreshText(record)
+	end
+	local function refreshLanguage()
+		for _, record in ipairs(textRecords) do refreshText(record) end
+	end
 	local function create(class, parent, props)
 		local item = Instance.new(class)
 		for key, value in pairs(props) do item[key] = value end
 		item.Parent = parent
+		if props.Text ~= nil then registerText(item) end
 		return item
 	end
 	local function finish(box, radius)
@@ -147,7 +275,7 @@ local function mount(playerGui, iconId)
 	local combatError
 	local visualStatus
 	local visualControls = {}
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/ec44841b0863f344a7aff75c58ad7dd0d55e3c43/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/f2f08952082b77f494c1de60ed62c200f409fdc8/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -176,6 +304,11 @@ local function mount(playerGui, iconId)
 		end
 		combat = result
 		if not aim.alive then stopCombat(); return false end
+		local runtimeGui = combat.GetUI and combat.GetUI()
+		if runtimeGui and runtimeGui.GetDescendants then
+			for _, control in ipairs(runtimeGui:GetDescendants()) do registerText(control) end
+			table.insert(textConnections, runtimeGui.DescendantAdded:Connect(registerText))
+		end
 		combat.SetPrediction(aim.prediction)
 		return true
 	end
@@ -393,10 +526,9 @@ local function mount(playerGui, iconId)
 	gui.Destroying:Connect(stopFlight)
 
 	local hud = create("Frame", gui, {Name = "HUD", Visible = false, Active = true,
-		BackgroundColor3 = background, BorderSizePixel = 0, Size = UDim2.fromOffset(300, 388),
+		BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromOffset(300, 388),
 		Position = UDim2.fromOffset(0, 12)})
-	finish(hud, 10)
-	local hudHeader = create("TextButton", hud, {Name = "DragHandle", Text = "OLO / HUD  •  Drag to move",
+	local hudHeader = create("TextButton", hud, {Name = "DragHandle", Text = "",
 		Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = accent, BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, 36), Active = true, AutoButtonColor = false})
 	bindDrag(hudHeader, hud)
@@ -404,11 +536,14 @@ local function mount(playerGui, iconId)
 	local pingLabel = label(hud, "Ping: --", 70, 28, 16, white, false); pingLabel.Name = "Ping"
 	local list = create("ScrollingFrame", hud, {Name = "PlayerList", BackgroundTransparency = 1,
 		BorderSizePixel = 0, Position = UDim2.fromOffset(10, 104), Size = UDim2.new(1, -20, 0, 270),
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0,
 		ScrollBarImageColor3 = accent})
 	local listLabel = label(list, "", 0, 0, 14, white, false)
 	listLabel.AutomaticSize = Enum.AutomaticSize.Y
 	listLabel.TextYAlignment = Enum.TextYAlignment.Top
+	bindDrag(fpsLabel, hud)
+	bindDrag(pingLabel, hud)
+	bindDrag(listLabel, hud)
 	local hudMoved = false
 	local function layoutHUD()
 		local view = gui.AbsoluteSize
@@ -417,15 +552,18 @@ local function mount(playerGui, iconId)
 		clampPosition(hud, hud.Position.X.Offset, hud.Position.Y.Offset)
 	end
 	-- HUD dragging is independent of whether the main window was moved.
-	table.insert(dragConnections, hudHeader.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then hudMoved = true end
-	end))
+	for _, handle in ipairs({hudHeader, fpsLabel, pingLabel, listLabel}) do
+		handle.Active = true
+		table.insert(dragConnections, handle.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then hudMoved = true end
+		end))
+	end
 	table.insert(aimConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHUD))
 	local function refreshHUD()
 		local state = localSettings.HUD
 		hud.Visible = state.Enabled
 		fpsLabel.Visible = state.FPS; pingLabel.Visible = state.Ping; list.Visible = state.PlayerList
-		local y = 40
+		local y = 0
 		for _, item in ipairs({fpsLabel, pingLabel}) do
 			if item.Visible then item.Position = UDim2.fromOffset(10, y); y += 30 end
 		end
@@ -466,31 +604,52 @@ local function mount(playerGui, iconId)
 	end))
 	layoutHUD()
 	local function localOption(page, title, group, key, y)
-		local button = create("TextButton", page, {Name = key, Text = "", BackgroundColor3 = background,
-			BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
-			Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = white})
+		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
+		local numeric = key == "Speed"
+		local props = {Name = key, BackgroundColor3 = background, BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y)}
+		if not numeric then
+			props.Text = ""; props.Font = Enum.Font.GothamMedium; props.TextSize = 14; props.TextColor3 = white
+		end
+		local button = create(numeric and "Frame" or "TextButton", page, props)
 		finish(button, 6)
 		local caption = label(button, title, 0, 38, 14, white, false)
-		caption.Position = UDim2.fromOffset(10, 0); caption.Size = UDim2.new(0.65, -10, 0, 38)
-		local value = key == "Speed" and create("TextBox", button, {Name = "Value", TextSize = 14,
-			Font = Enum.Font.GothamBold, TextColor3 = accent, BackgroundTransparency = 1, ClearTextOnFocus = false})
+		caption.Position = UDim2.fromOffset(10, 0); caption.Size = UDim2.new(numeric and 0.5 or 0.65, -10, 0, 38)
+		local value = numeric and create("TextBox", button, {Name = "Value", Text = "60", TextSize = 14,
+			Font = Enum.Font.GothamBold, TextColor3 = accent, BackgroundTransparency = 1,
+			ClearTextOnFocus = false, TextEditable = true, Active = true, Selectable = true, ZIndex = 2})
 			or label(button, "", 0, 38, 14, accent, true)
-		value.Position = UDim2.fromScale(0.65, 0); value.Size = UDim2.new(0.35, -10, 0, 38)
+		value.Position = UDim2.fromScale(numeric and 0.5 or 0.65, 0)
+		value.Size = UDim2.new(numeric and 0.5 or 0.35, numeric and -90 or -10, 0, 38)
 		value.TextXAlignment = Enum.TextXAlignment.Right
+		local editing = false
 		local function sync()
-			if key == "Speed" and value:IsFocused() then return end
+			if numeric and (editing or value:IsFocused()) then return end
 			local current = localSettings[group][key]
 			value.Text = type(current) == "boolean" and (current and "ON" or "OFF") or tostring(current)
 		end
 		table.insert(visualControls, sync); sync()
-		if key == "Speed" then
+		if numeric then
+			value.Focused:Connect(function() editing = true end)
 			value.FocusLost:Connect(function()
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
 					localSettings.Fly.Speed = math.clamp(math.floor(number + 0.5), 1, 300)
 				end
-				sync()
+				editing = false
+				-- Commit even if IsFocused still reports true during the FocusLost callback.
+				value.Text = tostring(localSettings.Fly.Speed)
 			end)
+			for index, delta in ipairs({-10, 10}) do
+				local step = create("TextButton", button, {Name = delta < 0 and "Decrease" or "Increase",
+					Text = delta < 0 and "−" or "+", TextSize = 20, Font = Enum.Font.GothamBold,
+					TextColor3 = accent, BackgroundTransparency = 1, ZIndex = 2,
+					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
+				step.Activated:Connect(function()
+					localSettings.Fly.Speed = math.clamp(localSettings.Fly.Speed + delta, 1, 300)
+					value.Text = tostring(localSettings.Fly.Speed)
+				end)
+			end
 		else
 			button.Activated:Connect(function()
 				localSettings[group][key] = not localSettings[group][key]
@@ -540,7 +699,7 @@ local function mount(playerGui, iconId)
 			env.__OLOConfigs = env.__OLOConfigs or {}
 			if save then
 				if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
-				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(),
+				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(), language = language,
 					window = positionOf(panel), icon = positionOf(launcher), hud = positionOf(hud), features = localSettings}
 				local encoded = httpService:JSONEncode(data)
 				if type(writer) == "function" then writer(configPath, encoded) end
@@ -557,6 +716,7 @@ local function mount(playerGui, iconId)
 			local data = httpService:JSONDecode(encoded)
 			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
 				or not validPosition(data.window) or not validPosition(data.icon)
+				or (data.language ~= nil and data.language ~= "en" and data.language ~= "ja")
 				or (data.hud ~= nil and not validPosition(data.hud))
 				or (data.features ~= nil and not validLocalSettings(data.features)) then
 				error("Invalid configuration format or account mismatch.")
@@ -573,6 +733,8 @@ local function mount(playerGui, iconId)
 			clampPosition(panel, data.window.x, data.window.y)
 			clampPosition(launcher, data.icon.x, data.icon.y)
 			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
+			if data.language then language = data.language end
+			refreshLanguage()
 			refreshHUD()
 			for _, sync in ipairs(visualControls) do sync() end
 			return "Configuration loaded."
@@ -602,7 +764,7 @@ local function mount(playerGui, iconId)
 				end)
 				if not alive then return end
 				if ok and ready and type(image) == "string" and image ~= "" then
-					portrait.Image = image; status.Text = "Your Roblox headshot"; return
+					portrait.Image = image; status.Text = ""; status.Visible = false; return
 				end
 				if attempt < 3 then task.wait(1); if not alive then return end end
 			end
@@ -686,7 +848,15 @@ local function mount(playerGui, iconId)
 		end},
 		{name = "Settings", title = "Settings", height = 340, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
-			label(page, "Language: English", 48, 28, 16, muted, false)
+			local languageButton = create("TextButton", page, {Name = "Language", Text = "Language: English",
+				Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 32),
+				TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium,
+				BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+			finish(languageButton, 6)
+			languageButton.Activated:Connect(function()
+				language = language == "en" and "ja" or "en"
+				refreshLanguage()
+			end)
 			label(page, "Save all feature options and positions, including Fly and HUD. Loading restores the saved ON/OFF states.", 88, 64, 16, muted, false)
 			local status = label(page, "File: " .. configPath, 224, 80, 14, muted, false)
 			status.Name = "ConfigStatus"
@@ -735,6 +905,12 @@ local function mount(playerGui, iconId)
 		button.Activated:Connect(function() selectTab(i) end)
 	end
 	selectTab(1)
+	-- Dynamic status strings use the same reversible localization as static labels.
+	table.insert(aimConnections, runService.RenderStepped:Connect(refreshLanguage))
+	gui.Destroying:Connect(function()
+		for _, connection in ipairs(textConnections) do connection:Disconnect() end
+		table.clear(textConnections); table.clear(textRecords)
+	end)
 	launcher.Activated:Connect(function()
 		if suppressLauncher then return end
 		panel.Visible = not panel.Visible
