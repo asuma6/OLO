@@ -1173,6 +1173,7 @@ HookState.ToolKind = ""
 HookState.IsHitscanGunM1 = false
 HookState.AllowMouseOverride = false
 HookState.TargetDist = math.huge
+HookState.RSMouseHooked = false
 local ABILITY_BYPASS_KEYS: { [Enum.KeyCode]: boolean } = {
     [Enum.KeyCode.E] = true, -- Ken / Observation Haki
     [Enum.KeyCode.J] = true, -- Buso / Armament Haki
@@ -1187,6 +1188,43 @@ HookState.RunToken = MyRunToken
 -- Explicitly clear any legacy sub-frame hook callback so zero OP_NAMECALL ever runs inside metamethods
 HookState.SyncSkillPredFn = nil
 HookState.ToolHolding = false
+HookState.WindowFocused = true
+
+-- OLO input lifecycle. A missed key-up must not survive a focus/character/tool change.
+local function resetCombatInput()
+    table.clear(KeyHoldStates)
+    HookState.ActiveSkillKey = nil
+    HookState.LastSkillTick = 0
+    HookState.LastSkillRelTick = 0
+    HookState.GunRayWindowUntil = 0
+    HookState.AbilityBypassUntil = 0
+    HookState.SkillFBypassUntil = 0
+    HookState.FruitM1BypassUntil = 0
+    HookState.ToolHolding = false
+    HookState.Active = false
+    HookState.AllowMouseOverride = false
+    HookState.PredPos = nil
+    HookState.HitscanPos = nil
+    HookState.TargetPlayer = nil
+    HookState.TargetModel = nil
+    HookState.TargetPart = nil
+    HookState.PredComputedSkill = nil
+    Env.__BFActiveSkillKey = nil
+    Env.__BFLastSkillTick = 0
+    Env.__BFLastSkillRelTick = 0
+end
+resetCombatInput()
+Session.Bind(UserInputService.WindowFocusReleased, function()
+    HookState.WindowFocused = false
+    resetCombatInput()
+end)
+Session.Bind(UserInputService.WindowFocused, function()
+    resetCombatInput()
+    HookState.WindowFocused = true
+end)
+Session.Bind(UserInputService.TextBoxFocused, resetCombatInput)
+Session.Bind(LocalPlayer.CharacterRemoving, resetCombatInput)
+Session.Bind(LocalPlayer.CharacterAdded, resetCombatInput)
 
 -- Dot-indexed C functions cached at load time so metamethod checks execute as pure OP_CALL (zero OP_NAMECALL ':')
 local uisIsKeyDown = UserInputService.IsKeyDown
@@ -1238,55 +1276,61 @@ end
 
 local function isBypassedActionNow(): boolean
     local now = os.clock()
-    -- 1. Instant hardware-level Soru (R) & core Haki/Dash/Race bypass (runs BEFORE ContextActionService!)
-    if uisIsKeyDown(UserInputService, Enum.KeyCode.R) then
-        HookState.AbilityBypassUntil = now + 0.42
+    HookState.BypassReason = nil
+    if HookState.WindowFocused == false then
+        HookState.BypassReason = "Window unfocused"
         return true
     end
-    if uisIsKeyDown(UserInputService, Enum.KeyCode.E)
+    if UserInputService.GetFocusedTextBox(UserInputService) ~= nil then
+        HookState.BypassReason = "Typing"
+        return true
+    end
+    -- Hardware-level mobility exclusions still take precedence over simultaneous skill keys.
+    if uisIsKeyDown(UserInputService, Enum.KeyCode.R)
+        or uisIsKeyDown(UserInputService, Enum.KeyCode.E)
         or uisIsKeyDown(UserInputService, Enum.KeyCode.J)
         or uisIsKeyDown(UserInputService, Enum.KeyCode.T)
         or uisIsKeyDown(UserInputService, Enum.KeyCode.Y)
         or uisIsKeyDown(UserInputService, Enum.KeyCode.Q)
     then
-        HookState.AbilityBypassUntil = now + 0.32
+        HookState.AbilityBypassUntil = now + (uisIsKeyDown(UserInputService, Enum.KeyCode.R) and 0.42 or 0.32)
+        HookState.BypassReason = "Movement/ability key"
         return true
     end
-
-    -- 2. Instant hardware-level F attack/mobility exclusion (Portal F, Rumble F, flights/dashes)
     if uisIsKeyDown(UserInputService, Enum.KeyCode.F) then
         HookState.SkillFBypassUntil = now + 0.55
         HookState.ActiveSkillKey = "F"
         HookState.LastSkillTick = 0
         HookState.LastSkillRelTick = 0
+        HookState.BypassReason = "F skill"
         return true
     end
-    if HookState.ActiveSkillKey == "F" and HookState.ToolHolding == true then
-        return true
-    end
-
-    -- 3. Module caller check (Soru, F.Client, Fruit M1.Client / Tap)
     if isBypassedCallerScript() then
+        HookState.BypassReason = "Excluded action"
         return true
     end
 
-    -- 4. Active Z / X / C / V press immediately cancels post-Soru / post-F / post-M1 grace timers for seamless PvP combos
-    local zxcvDown = isCombatSkillKeyDownFast()
-    if zxcvDown then
+    -- Reconcile a missed InputBegan before consulting the previous skill's Holding flag.
+    -- A real F key above remains excluded; a stale F state cannot swallow a new Z/X/C/V.
+    if isCombatSkillKeyDownFast() then
         HookState.AbilityBypassUntil = 0
         HookState.SkillFBypassUntil = 0
         HookState.FruitM1BypassUntil = 0
+        if HookState.ActiveSkillKey == "F" then HookState.ActiveSkillKey = nil end
         return false
     end
-
-    -- 5. Post-key / release grace windows for Soru (including hold-and-release R!) and F skills
+    if HookState.ActiveSkillKey == "F" and HookState.ToolHolding == true then
+        HookState.BypassReason = "F skill holding"
+        return true
+    end
     if now < (tonumber(HookState.AbilityBypassUntil) or 0)
         or now < (tonumber(HookState.SkillFBypassUntil) or 0)
     then
+        HookState.BypassReason = "Movement/skill release"
         return true
     end
 
-    -- 6. Blox Fruit M1 Click exclusion ("clicks en fruta"): ONLY Z / X / C / V skills aim while holding a Blox Fruit!
+    -- Fruit M1 remains excluded; only combat skills receive aim correction.
     if HookState.ToolKind == "Blox Fruit" then
         local ak = HookState.ActiveSkillKey
         local isZXCV = (ak == "Z" or ak == "X" or ak == "C" or ak == "V")
@@ -1296,9 +1340,11 @@ local function isBypassedActionNow(): boolean
             HookState.LastSkillTick = 0
             HookState.LastSkillRelTick = 0
             HookState.ActiveSkillKey = nil
+            HookState.BypassReason = "Fruit M1"
             return true
         end
         if now < (tonumber(HookState.FruitM1BypassUntil) or 0) then
+            HookState.BypassReason = "Fruit M1 release"
             return true
         end
         local inZXCVWindow = holdingZXCV or (isZXCV and (
@@ -1306,10 +1352,10 @@ local function isBypassedActionNow(): boolean
             or (now - (tonumber(HookState.LastSkillRelTick) or 0)) <= 0.50
         ))
         if not inZXCVWindow then
+            HookState.BypassReason = "Waiting for combat skill"
             return true
         end
     end
-
     return false
 end
 
@@ -1570,17 +1616,24 @@ end
 HookState.RedirectFn = redirectRemoteArgs
 HookState.RemoteAllowFn = isAllowedGunOrSkillRemoteName
 
-local RSMouseTbl: { [string]: any }? = nil
-pcall(function()
-    local rsMouseMod = ReplicatedStorage:FindFirstChild("Mouse")
-    if rsMouseMod and rsMouseMod:IsA("ModuleScript") then
-        local t = require(rsMouseMod)
-        if type(t) == "table" then RSMouseTbl = t end
-    end
-end)
+-- OLO hook lifecycle: retry late-loaded modules without stacking our own hooks.
+local CombatHooks = rawget(Env, "__OLOCombatHooks")
+if type(CombatHooks) ~= "table" then
+    CombatHooks = {
+        Functions = setmetatable({}, { __mode = "k" }),
+        MouseTables = setmetatable({}, { __mode = "k" }),
+        Core = {},
+        Errors = {},
+    }
+    Env.__OLOCombatHooks = CombatHooks
+end
 
-local NativeRSMouse: { [string]: any } = {}
-local NativeRSMouseHas: { [string]: boolean } = {}
+-- Native values belong to the Mouse table, not a particular OLO session.
+-- Preserve them across temporary module absence and A -> B -> A replacements.
+local RSMouseTbl: { [string]: any }? = HookState.RSMouseTable
+local previousMouseState = RSMouseTbl and CombatHooks.MouseTables[RSMouseTbl]
+local NativeRSMouse: { [string]: any } = previousMouseState and previousMouseState.Native or {}
+local NativeRSMouseHas: { [string]: boolean } = previousMouseState and previousMouseState.Has or {}
 local RSMOUSE_INTERCEPT_KEYS: { [string]: boolean } = {
     Hit = true,
     Target = true,
@@ -1589,7 +1642,7 @@ local RSMOUSE_INTERCEPT_KEYS: { [string]: boolean } = {
 }
 
 local function clearRSMouseRawKeys()
-    if not RSMouseTbl then return end
+    if not RSMouseTbl or HookState.RSMouseHooked ~= true then return end
     for k in pairs(RSMOUSE_INTERCEPT_KEYS) do
         local rv = rawget(RSMouseTbl, k)
         if rv ~= nil then
@@ -1599,7 +1652,6 @@ local function clearRSMouseRawKeys()
         end
     end
 end
-clearRSMouseRawKeys()
 
 HookState.ReadyFn = isSilentHookReady
 HookState.AimPosFn = getEffectiveAimPos
@@ -1615,17 +1667,48 @@ HookState.FromMouseFn = function(ctx: any): any
     return pos
 end
 
-;(function()
+local function isCurrentCombatSession(): boolean
+    return Session.IsAlive() and HookState.RunToken == MyRunToken
+end
+local function requireForCombatSession(module: ModuleScript): any
+    if not isCurrentCombatSession() then error("OLO combat session replaced", 0) end
+    local result = require(module)
+    if not isCurrentCombatSession() then error("OLO combat session replaced", 0) end
+    return result
+end
+local function installFunctionHook(target: any, replacement: any): any
+    if not isCurrentCombatSession() then error("OLO combat session replaced", 0) end
+    if CombatHooks.Functions[target] then return nil end
+    local original = hookfunction(target, replacement)
+    CombatHooks.Functions[target] = true
+    return original
+end
+local function installMetamethodHook(key: string, replacement: any): any
+    if not isCurrentCombatSession() then error("OLO combat session replaced", 0) end
+    if CombatHooks.Core[key] then return nil end
+    local original = hookmetamethod(game, key, replacement)
+    CombatHooks.Core[key] = true
+    return original
+end
+local function tryInstallHook(name: string, install: () -> ())
+    if not isCurrentCombatSession() then return end
+    local ok, err = pcall(install)
+    if isCurrentCombatSession() then
+        CombatHooks.Errors[name] = if ok then nil else tostring(err)
+    end
+end
+local function installCombatHooks()
     local hasNewC = (type(newcclosure) == "function")
     local wrapC: (any) -> any = hasNewC and newcclosure or function(fn) return fn end
 
     -- Restore Global.updateMouseWrapper, WrapMouse & WrapMouse2 if an older version hooked them
     -- (Hooking those ForeignState functions causes WrapMouse:68 "attempt to index nil with 'UserInputState'" on mouse move)
-    if type(restorefunction) == "function" then
+    if type(restorefunction) == "function" and not CombatHooks.Core.LegacyCleaned then
+        CombatHooks.Core.LegacyCleaned = true
         pcall(function()
             local gMod = ReplicatedStorage:FindFirstChild("Global")
             if gMod and gMod:IsA("ModuleScript") then
-                local gTbl = require(gMod)
+                local gTbl = requireForCombatSession(gMod)
                 if type(gTbl) == "table" and type(gTbl.updateMouseWrapper) == "function" then
                     if not isfunctionhooked or isfunctionhooked(gTbl.updateMouseWrapper) then
                         pcall(restorefunction, gTbl.updateMouseWrapper)
@@ -1635,7 +1718,7 @@ end
             for _, wmName in ipairs({ "WrapMouse", "WrapMouse2" }) do
                 local wmMod = ReplicatedStorage:FindFirstChild(wmName)
                 if wmMod and wmMod:IsA("ModuleScript") then
-                    local wmFn = require(wmMod)
+                    local wmFn = requireForCombatSession(wmMod)
                     if type(wmFn) == "function" and (not isfunctionhooked or isfunctionhooked(wmFn)) then
                         pcall(restorefunction, wmFn)
                     end
@@ -1644,33 +1727,48 @@ end
         end)
     end
 
-    if (tonumber(rawget(Env, "__BFSilentCoreHookVer")) or 0) >= 7 then
-        Env.__BFSilentCoreHookVer = 8
-        return
-    end
-    Env.__BFSilentCoreHookVer = 8
-    Env.__BFSilentHooksInstalled = true
-
-    local PlayerMouse: Mouse? = nil
-    pcall(function() PlayerMouse = LocalPlayer:GetMouse() end)
+    if not isCurrentCombatSession() then return end
+    -- A global version flag is not proof that every module was available/hooked.
+    -- Resolve the current Mouse again after respawn; persistent hooks read live state.
+    pcall(function()
+        local mouse = LocalPlayer:GetMouse()
+        if isCurrentCombatSession() then HookState.PlayerMouse = mouse end
+    end)
+    if not isCurrentCombatSession() then return end
 
     -- 1. ReplicatedStorage.Mouse metatable hook (__index + __newindex virtualized so tools can't bypass via raw write)
-    pcall(function()
+    HookState.RSMouseHooked = false
+    tryInstallHook("Mouse", function()
         local rsMouseMod = ReplicatedStorage:FindFirstChild("Mouse")
         if rsMouseMod and rsMouseMod:IsA("ModuleScript") and getrawmetatable then
-            local mTbl = require(rsMouseMod)
+            local mTbl = requireForCombatSession(rsMouseMod)
+            if type(mTbl) ~= "table" then return end
+            local mouseState = CombatHooks.MouseTables[mTbl]
+            if not mouseState then
+                mouseState = { Native = {}, Has = {}, Hooked = false }
+                CombatHooks.MouseTables[mTbl] = mouseState
+            end
+            RSMouseTbl = mTbl
+            NativeRSMouse = mouseState.Native
+            NativeRSMouseHas = mouseState.Has
+            HookState.RSMouseTable = mTbl
+            HookState.NativeRSMouse = NativeRSMouse
+            HookState.NativeRSMouseHas = NativeRSMouseHas
             local mt = getrawmetatable(mTbl)
+            if mouseState.Hooked then
+                HookState.RSMouseHooked = true
+                clearRSMouseRawKeys()
+                return
+            end
             if mt and type(mt.__index) == "function" then
-                if setreadonly then pcall(setreadonly, mt, false) end
-                local origIdx = rawget(Env, "__BFOrigRSMouseIdx") or mt.__index
-                Env.__BFOrigRSMouseIdx = origIdx
-                local origNewIdx = rawget(Env, "__BFOrigRSMouseNewIdx") or mt.__newindex
-                if origNewIdx ~= nil then Env.__BFOrigRSMouseNewIdx = origNewIdx end
+                if setreadonly then setreadonly(mt, false) end
+                local origIdx = mt.__index
+                local origNewIdx = mt.__newindex
 
                 mt.__newindex = wrapC(function(self, key, val)
                     if key == "Hit" or key == "Target" or key == "Origin" or key == "UnitRay" then
-                        local nat = HookState.NativeRSMouse
-                        local natHas = HookState.NativeRSMouseHas
+                        local nat = mouseState.Native
+                        local natHas = mouseState.Has
                         if nat and natHas then
                             nat[key] = val
                             natHas[key] = true
@@ -1701,28 +1799,30 @@ end
                         end
                     end
                     if key == "Hit" or key == "Target" or key == "Origin" or key == "UnitRay" then
-                        local nat = HookState.NativeRSMouse
-                        local natHas = HookState.NativeRSMouseHas
+                        local nat = mouseState.Native
+                        local natHas = mouseState.Has
                         if nat and natHas and natHas[key] then
                             return nat[key]
                         end
                     end
                     return origIdx(self, key)
                 end)
+                mouseState.Hooked = true
                 HookState.RSMouseHooked = true
+                clearRSMouseRawKeys()
             end
         end
     end)
 
     -- 2. MovesetUtil.Aim.fromMouse hook (reload-safe; calls ctx:aim when ctx.mouse is nil)
-    pcall(function()
+    tryInstallHook("Moveset", function()
         local mu = ReplicatedStorage:FindFirstChild("MovesetUtil")
         local aimMod = mu and mu:FindFirstChild("Aim")
         if aimMod and aimMod:IsA("ModuleScript") and hookfunction then
-            local aimTbl = require(aimMod)
+            local aimTbl = requireForCombatSession(aimMod)
             if type(aimTbl) == "table" and type(aimTbl.fromMouse) == "function" then
                 local origFromMouse
-                origFromMouse = hookfunction(aimTbl.fromMouse, wrapC(function(ctx)
+                origFromMouse = installFunctionHook(aimTbl.fromMouse, wrapC(function(ctx)
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(false, true) and HookState.PredPos then
                         local fmFn = HookState.FromMouseFn
@@ -1738,16 +1838,16 @@ end
     end)
 
     -- 3. Util.GetMousePoint & CombatUtil.GetTargetPosition hooks (dynamically pick HitscanPos vs PredPos)
-    pcall(function()
+    tryInstallHook("Position", function()
         local util = ReplicatedStorage:FindFirstChild("Util")
         local gmpHookedFn: any = nil
         local gmp = util and util:FindFirstChild("GetMousePoint")
         if gmp and gmp:IsA("ModuleScript") and hookfunction then
-            local gmpFn = require(gmp)
+            local gmpFn = requireForCombatSession(gmp)
             if type(gmpFn) == "function" then
                 gmpHookedFn = gmpFn
                 local origGmp
-                origGmp = hookfunction(gmpFn, wrapC(function(...)
+                origGmp = installFunctionHook(gmpFn, wrapC(function(...)
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(true, true) then
                         local aimFn = HookState.AimPosFn
@@ -1759,10 +1859,10 @@ end
             end
         end
         if util and util:IsA("ModuleScript") and hookfunction then
-            local okU, uTbl = pcall(require, util)
+            local okU, uTbl = pcall(requireForCombatSession, util)
             if okU and type(uTbl) == "table" and type(uTbl.GetMousePoint) == "function" and not rawequal(uTbl.GetMousePoint, gmpHookedFn) then
                 local origUGmp
-                origUGmp = hookfunction(uTbl.GetMousePoint, wrapC(function(...)
+                origUGmp = installFunctionHook(uTbl.GetMousePoint, wrapC(function(...)
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(true, true) then
                         local aimFn = HookState.AimPosFn
@@ -1776,10 +1876,10 @@ end
         local mods = ReplicatedStorage:FindFirstChild("Modules")
         local cuMod = mods and mods:FindFirstChild("CombatUtil")
         if cuMod and cuMod:IsA("ModuleScript") and hookfunction then
-            local cu = require(cuMod)
+            local cu = requireForCombatSession(cuMod)
             if type(cu) == "table" and type(cu.GetTargetPosition) == "function" then
                 local origGTP
-                origGTP = hookfunction(cu.GetTargetPosition, wrapC(function(...)
+                origGTP = installFunctionHook(cu.GetTargetPosition, wrapC(function(...)
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(true, true) then
                         local aimFn = HookState.AimPosFn
@@ -1792,7 +1892,7 @@ end
             -- Zero-spread hook on CombatUtil.CreateShootAngles so multi-pellet/spread guns shoot laser-straight
             if type(cu) == "table" and type(cu.CreateShootAngles) == "function" then
                 local origCSA
-                origCSA = hookfunction(cu.CreateShootAngles, wrapC(function(selfOrSpec: any, maybeSpec: any, ...)
+                origCSA = installFunctionHook(cu.CreateShootAngles, wrapC(function(selfOrSpec: any, maybeSpec: any, ...)
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(true, true) then
                         local spec = (type(maybeSpec) == "table") and maybeSpec or (type(selfOrSpec) == "table" and selfOrSpec or nil)
@@ -1809,10 +1909,10 @@ end
         local ccMod = ctrls and ctrls:FindFirstChild("CombatController")
         local aaMod = ccMod and ccMod:FindFirstChild("AimAssist")
         if aaMod and aaMod:IsA("ModuleScript") and hookfunction then
-            local okAA, aaTbl = pcall(require, aaMod)
+            local okAA, aaTbl = pcall(requireForCombatSession, aaMod)
             if okAA and type(aaTbl) == "table" and type(aaTbl.getTargetInfo) == "function" then
                 local origGTI
-                origGTI = hookfunction(aaTbl.getTargetInfo, wrapC(function(...)
+                origGTI = installFunctionHook(aaTbl.getTargetInfo, wrapC(function(...)
                     local readyFn = HookState.ReadyFn
                     if readyFn and (readyFn(true, true) or readyFn(false, true)) then
                         return nil
@@ -1824,11 +1924,11 @@ end
     end)
 
     -- 4. game __index hook (reload-safe dynamic dispatch; only when newcclosure exists)
-    pcall(function()
+    tryInstallHook("Mouse index", function()
         if hookmetamethod and checkcaller and hasNewC then
             local origGameIndex
-            origGameIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-                if not checkcaller() and PlayerMouse and typeof(self) == "Instance" and rawequal(self, PlayerMouse) then
+            origGameIndex = installMetamethodHook("__index", newcclosure(function(self, key)
+                if not checkcaller() and HookState.PlayerMouse and typeof(self) == "Instance" and rawequal(self, HookState.PlayerMouse) then
                     local readyFn = HookState.ReadyFn
                     if readyFn and readyFn(false, true) then
                         local aimFn = HookState.AimPosFn
@@ -1852,12 +1952,12 @@ end
     end)
 
     -- 5. game __namecall hook (ZERO OP_NAMECALL inside hook; never touches CommE/CommF_ Haki/Ken/Buso/Soru/Dodge)
-    pcall(function()
+    tryInstallHook("Remote", function()
         if hookmetamethod and checkcaller and getnamecallmethod and hasNewC then
             local setNcm = (type(setnamecallmethod) == "function") and setnamecallmethod or nil
             local getCs = (type(getcallingscript) == "function") and getcallingscript or nil
             local origNamecall
-            origNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            origNamecall = installMetamethodHook("__namecall", newcclosure(function(self, ...)
                 if not checkcaller() and typeof(self) == "Instance" and HookState.Active and HookState.PredPos and HookState.HasCombatTool == true and HookState.AllowMouseOverride == true then
                     local method = getnamecallmethod()
                     if method == "FireServer" or method == "InvokeServer" then
@@ -1924,7 +2024,28 @@ end
             end))
         end
     end)
-end)()
+    if isCurrentCombatSession() and CombatHooks.Core.__index and CombatHooks.Core.__namecall then
+        Env.__BFSilentCoreHookVer = 9
+        Env.__BFSilentHooksInstalled = true
+    end
+end
+local hooksRefreshing = false
+local nextHookRefresh = 0
+local function refreshCombatHooks(now: number)
+    if hooksRefreshing or now < nextHookRefresh or not Session.IsAlive() then return end
+    nextHookRefresh = now + 2
+    hooksRefreshing = true
+    task.spawn(function()
+        if Session.IsAlive() and HookState.RunToken == MyRunToken then
+            local ok, err = pcall(installCombatHooks)
+            if isCurrentCombatSession() then
+                CombatHooks.Errors.Refresh = if ok then nil else tostring(err)
+            end
+        end
+        hooksRefreshing = false
+    end)
+end
+refreshCombatHooks(os.clock())
 
 -- ============================================================================
 -- 5. PLAYER ESP (LAZY DRAWING POOL + STREAMING SAFE)
@@ -3194,7 +3315,7 @@ Session.Bind(UserInputService.InputBegan, function(inp: InputObject, gp: boolean
         return
     end
     -- Only block while typing in Chat / TextBox! Never bail on gp == true because Blox Fruits binds Soru (R), F & skills via ContextActionService (which sets gp = true!)
-    if UserInputService:GetFocusedTextBox() ~= nil then return end
+    if HookState.WindowFocused == false or UserInputService:GetFocusedTextBox() ~= nil then return end
 
     KeyHoldStates[code] = true
     if not gp then
@@ -3355,7 +3476,11 @@ end)
 
 Session.Bind(UserInputService.InputEnded, function(inp: InputObject)
     local code: BindValue = (inp.KeyCode ~= Enum.KeyCode.Unknown) and inp.KeyCode or inp.UserInputType
-    KeyHoldStates[code] = false
+    local acceptedPress = KeyHoldStates[code] == true
+    KeyHoldStates[code] = nil
+    -- Chat/UI key releases must not invent a combat cast or extend a bypass timer.
+    -- Focus resets cancel the old cast; unmatched releases only clear cached key state.
+    if not acceptedPress then return end
     -- Soru (R) teleports on key RELEASE when held to preview! Keep native cursor protected across release!
     if inp.KeyCode == Enum.KeyCode.R then
         HookState.AbilityBypassUntil = os.clock() + 0.42
@@ -3773,10 +3898,16 @@ local lastStatsClock = 0
 local fpsFrames, fpsAcc = 0, 0
 local standbyReason = ""
 
-Session.Bind(RunService.RenderStepped, function(dt: number)
+local function updateCombatFrame(dt: number)
     local cam = Workspace.CurrentCamera
-    if not cam then return end
+    if not cam then
+        HookState.Active = false
+        HookState.AllowMouseOverride = false
+        standbyReason = "No camera"
+        return
+    end
     local now = os.clock()
+    refreshCombatHooks(now)
 
     -- Reconcile PlayerEsp registry
     for _, p in ipairs(Players:GetPlayers()) do
@@ -3791,6 +3922,21 @@ Session.Bind(RunService.RenderStepped, function(dt: number)
     ensureBusoHaki(now, lpAlive, lpChar)
 
     local hasCombatTool, eqTool, toolKind = classifyEquippedTool(lpAlive and lpChar or nil)
+    if eqTool ~= HookState.EquippedTool then
+        resetCombatInput()
+        -- Preserve a real skill currently held during a fast weapon swap.
+        for key, name in pairs(SKILL_KEYS) do
+            if UserInputService:IsKeyDown(key) and UserInputService:GetFocusedTextBox() == nil
+                and HookState.WindowFocused ~= false then
+                KeyHoldStates[key] = true
+                HookState.ActiveSkillKey = name
+                HookState.LastSkillTick = now
+                Env.__BFActiveSkillKey = name
+                Env.__BFLastSkillTick = now
+                break
+            end
+        end
+    end
     local shotOrigin = getWeaponShotOrigin(lpRoot, cam, eqTool, toolKind)
 
     HookState.RootPos = lpRoot and lpRoot.Position or cam.CFrame.Position
@@ -3840,6 +3986,7 @@ Session.Bind(RunService.RenderStepped, function(dt: number)
     end
 
     local canLock = silentOn and lpAlive and hasCombatTool and not blockedInteract
+        and HookState.WindowFocused ~= false and UserInputService:GetFocusedTextBox() == nil
     if canLock then
         if Config.Silent.FocusOne and FocusedPlayer then
             local p1, m1, pt1, pr1, _, sd1 = evaluateSilentTarget(cam, shotOrigin, aim2D, now, FocusedPlayer, 1.0, true)
@@ -3868,9 +4015,20 @@ Session.Bind(RunService.RenderStepped, function(dt: number)
         StickyTargetPlayer = targetPlr
     else
         StickyTargetPlayer = nil
-        if silentOn and not hasCombatTool and lpAlive then
+        if not silentOn then
+            blockReason = Config.Silent.Enabled and "Waiting for activation key" or "Disabled"
+        elseif not lpAlive then
+            blockReason = "Respawning"
+        elseif HookState.WindowFocused == false then
+            blockReason = "Window unfocused"
+        elseif UserInputService:GetFocusedTextBox() ~= nil then
+            blockReason = "Typing"
+        elseif not hasCombatTool then
             blockReason = "No Weapon"
         end
+    end
+    if canLock and not targetPlr and blockReason == "" then
+        blockReason = (Config.Silent.FocusOne and FocusedPlayer) and "Focus target unavailable" or "No eligible target"
     end
 
     standbyReason = blockReason
@@ -3881,13 +4039,14 @@ Session.Bind(RunService.RenderStepped, function(dt: number)
         chancePass = math.random(1, 100) <= Config.Silent.HitChance
     end
 
-    if UserInputService:IsKeyDown(Enum.KeyCode.R) then
+    local gameplayInput = HookState.WindowFocused ~= false and UserInputService:GetFocusedTextBox() == nil
+    if gameplayInput and UserInputService:IsKeyDown(Enum.KeyCode.R) then
         HookState.AbilityBypassUntil = math.max(tonumber(HookState.AbilityBypassUntil) or 0, now + 0.42)
     end
-    if UserInputService:IsKeyDown(Enum.KeyCode.F) then
+    if gameplayInput and UserInputService:IsKeyDown(Enum.KeyCode.F) then
         HookState.SkillFBypassUntil = math.max(tonumber(HookState.SkillFBypassUntil) or 0, now + 0.55)
     end
-    local hardHoldBypass = UserInputService:IsKeyDown(Enum.KeyCode.R) or UserInputService:IsKeyDown(Enum.KeyCode.F)
+    local hardHoldBypass = gameplayInput and (UserInputService:IsKeyDown(Enum.KeyCode.R) or UserInputService:IsKeyDown(Enum.KeyCode.F))
 
     if canLock and not hardHoldBypass and predPos and targetPart and targetModel and chancePass then
         local liveHitPos = targetPart.Position
@@ -4027,6 +4186,33 @@ Session.Bind(RunService.RenderStepped, function(dt: number)
         else
             TargetStatusLbl.Text = "Silent: Standby"
             TargetStatusLbl.TextColor3 = THEME.TextMuted
+        end
+    end
+end
+
+-- A transient despawn/streaming failure must not leave stale aim active or hide the error.
+local combatFrameError: string? = nil
+local combatLastError: string? = nil
+local combatErrorCount = 0
+local combatLastWarn = -math.huge
+Session.Bind(RunService.RenderStepped, function(dt: number)
+    local ok, err = pcall(updateCombatFrame, dt)
+    if ok then
+        combatFrameError = nil
+    else
+        combatFrameError = tostring(err)
+        combatLastError = combatFrameError
+        combatErrorCount += 1
+        HookState.Active = false
+        HookState.AllowMouseOverride = false
+        HookState.PredPos = nil
+        HookState.HitscanPos = nil
+        HookState.TargetPlayer = nil
+        HookState.TargetModel = nil
+        HookState.TargetPart = nil
+        if os.clock() - combatLastWarn >= 5 then
+            combatLastWarn = os.clock()
+            warn("OLO combat update: " .. combatFrameError)
         end
     end
 end)
@@ -4278,10 +4464,7 @@ return {
         Config.Silent.Enabled = value
         Config.Silent.Mode = "Always"
         ToggleStates.Silent = true
-        if not value then
-            HookState.Active = false
-            HookState.AllowMouseOverride = false
-        end
+        if not value then resetCombatInput() end
         refreshMenuUI()
     end,
     SetPrediction = function(value: boolean)
@@ -4296,13 +4479,39 @@ return {
     end,
     GetStatus = function()
         local target = HookState.TargetPlayer
+        local tracking = Session.IsAlive() and HookState.Active == true
+        local bypassed = tracking and isBypassedActionNow()
+        local reason = standbyReason
+        if not Session.IsAlive() then
+            reason = "Stopped"
+        elseif not Config.Silent.Enabled then
+            reason = "Disabled"
+        elseif combatFrameError then
+            reason = "Update error"
+        elseif tracking then
+            reason = bypassed and (HookState.BypassReason or "Excluded action") or "Ready"
+        elseif reason == "" then
+            reason = "Movement/skill bypass"
+        end
+        local hookCount = 0
+        for _ in pairs(CombatHooks.Functions) do hookCount += 1 end
+        local hookError: string? = nil
+        for name, err in pairs(CombatHooks.Errors) do
+            hookError = name .. ": " .. err
+            break
+        end
         return {
             Enabled = Config.Silent.Enabled,
             Prediction = Config.Silent.Prediction,
-            Active = Session.IsAlive() and HookState.Active == true,
+            Active = tracking and not bypassed,
+            Tracking = tracking,
+            Reason = reason,
             Target = target and target.DisplayName or "None",
             Tool = HookState.ToolKind ~= "" and HookState.ToolKind or "None",
             ModuleMouse = HookState.RSMouseHooked == true,
+            FunctionHooks = hookCount,
+            ErrorCount = combatErrorCount,
+            LastError = combatFrameError or hookError or combatLastError,
         }
     end,
 }

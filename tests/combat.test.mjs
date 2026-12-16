@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -27,21 +26,25 @@ for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
   });
 }
 
-test('combat algorithms remain byte-for-byte intact outside the restyled UI', () => {
+function between(source, start, end) {
+  const first = source.indexOf(start);
+  const last = source.indexOf(end, first + start.length);
+  assert.ok(first >= 0 && last > first, `missing source boundary: ${start}`);
+  return source.slice(first, last);
+}
+
+test('prediction, target selection and remote argument rules retain upstream behavior', () => {
   assert.equal(vendor.split(bridgeMarker).length, 2);
   assert.equal(vendor.split(defaults).length, 2);
   const baseline = execFileSync('git', ['show', 'f8662eb37241ab164d83c1cc9c4305b8e8dedf79:vendor/DeltaCombat.luau'],
     { cwd: root, encoding: 'utf8', maxBuffer: 2_000_000 }).replaceAll('\r\n', '\n');
-  const uiStart = 'local THEME = {';
-  const uiEnd = '-- 8. INPUT & MAIN LOOP + POST-CAMERA ESP RENDER STEP';
-  const start = vendor.indexOf(uiStart), end = vendor.indexOf(uiEnd);
-  assert.ok(start >= 0 && end > start);
-  const restored = vendor.slice(0, start)
-    + baseline.slice(baseline.indexOf(uiStart), baseline.indexOf(uiEnd)) + vendor.slice(end);
-  const upstream = restored.split(bridgeMarker)[0].replace(defaults, '');
-  const bytes = Buffer.from(upstream);
-  const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-  assert.equal(hash, 'c8e9cc61348c43e12300b601be6b57d39ebb03c2');
+  for (const [start, end] of [
+    ['local function solveInterceptTimeQuadratic', 'local HookState = rawget'],
+    ['local function redirectRemoteArgs', 'HookState.RedirectFn ='],
+    ['local function evaluateSilentTarget', '-- Keep Tool.MousePos'],
+  ]) {
+    assert.equal(between(vendor, start, end), between(baseline, start, end));
+  }
 });
 
 test('real bridge toggles combat, exposes state, opens settings and stops the runtime', async () => {
@@ -52,6 +55,12 @@ test('real bridge toggles combat, exposes state, opens settings and stops the ru
 local Config = {Silent={Enabled=false, Prediction=true, Mode="Hold"}}
 local HookState = {Active=true, AllowMouseOverride=true, ToolKind="Gun", RSMouseHooked=true, TargetPlayer={DisplayName="Target"}}
 local ToggleStates = {Silent=false}
+local CombatHooks = {Functions={}, Errors={}}
+local standbyReason = ""
+local combatErrorCount = 0
+local bypass = false
+local function isBypassedActionNow() HookState.BypassReason="F skill"; return bypass end
+local function resetCombatInput() HookState.Active=false; HookState.AllowMouseOverride=false end
 local ScreenGui = {Enabled=true}
 local alive, refreshes, shown, selected = true, 0, false, nil
 local Session = {IsAlive=function() return alive end, Stop=function() alive=false end}
@@ -69,6 +78,11 @@ api.SetPrediction(false)
 assert(not Config.Silent.Prediction)
 local state = api.GetStatus()
 assert(state.Target == "Target" and state.Tool == "Gun" and state.Active and state.ModuleMouse)
+assert(state.Tracking and state.Reason == "Ready")
+bypass=true
+state=api.GetStatus()
+assert(state.Tracking and not state.Active and state.Reason == "F skill")
+bypass=false
 api.SetEnabled(false)
 assert(not HookState.Active and not HookState.AllowMouseOverride and not api.GetStatus().Enabled)
 api.ShowSettings()
@@ -176,4 +190,272 @@ return true
 `, 'ESP-avatar-bounds', true);
     assert.deepEqual(await run(), [true]);
   } finally { vm.destroy(); }
+});
+
+async function checkLuau(name, source) {
+  const vm = await LuauState.createAsync();
+  try { assert.deepEqual(await vm.loadstring(source, name, true)(), [true]); }
+  finally { vm.destroy(); }
+}
+
+const inputFixture = `
+local now, focused, keys, callbacks = 100, nil, {}, {}
+local os = {clock=function() return now end}
+local Enum = {KeyCode={},UserInputType={MouseButton1="M1",Unknown="Unknown"}}
+for _, k in ipairs({"Unknown","R","E","J","T","Y","Q","F","Z","X","C","V"}) do Enum.KeyCode[k]=k end
+local UserInputService = {
+ WindowFocusReleased="lost", WindowFocused="focused", TextBoxFocused="typing", InputEnded="ended",
+ IsKeyDown=function(_,k) return keys[k]==true end,
+ IsMouseButtonPressed=function(_,k) return keys[k]==true end,
+ GetFocusedTextBox=function() return focused end,
+}
+local LocalPlayer={CharacterAdded="spawn",CharacterRemoving="despawn"}
+local Session={Bind=function(signal,fn) callbacks[signal]=fn end}
+local HookState={ToolKind="Sword"}
+local Env, KeyHoldStates = {}, {}
+local SKILL_KEYS={Z="Z",X="X",C="C",V="V"}
+local MotionCache, BF = {}, {}
+local lastFaceSnapAt=0
+local function clearRSMouseRawKeys() end
+local function isSilentHookReady() return false end
+local function snapCharacterToward() end
+${between(vendor, 'HookState.ToolHolding = false', 'local function isSilentHookReady')}
+${between(vendor, 'Session.Bind(UserInputService.InputEnded, function(inp: InputObject)\n    local code: BindValue', 'local COMBAT_KINDS')}
+`;
+
+test('missed F release recovers on focus, respawn and new combat input; real F stays excluded', async () => {
+  await checkLuau('input-recovery', inputFixture + `
+HookState.ActiveSkillKey="F"; HookState.ToolHolding=true
+assert(isBypassedActionNow() and HookState.BypassReason=="F skill holding")
+keys.Z=true
+assert(not isBypassedActionNow())
+assert(HookState.ActiveSkillKey==nil)
+keys.F=true
+assert(isBypassedActionNow() and HookState.BypassReason=="F skill")
+keys={}
+for _, event in ipairs({"lost","focused","typing","despawn","spawn"}) do
+ HookState.ActiveSkillKey="F"; HookState.ToolHolding=true
+ HookState.SkillFBypassUntil=999; HookState.AbilityBypassUntil=999
+ HookState.PredPos={}; HookState.Active=true; KeyHoldStates.F=true
+ callbacks[event]()
+ assert(HookState.ActiveSkillKey==nil and not HookState.ToolHolding)
+ assert(HookState.SkillFBypassUntil==0 and HookState.AbilityBypassUntil==0)
+ assert(not HookState.Active and HookState.PredPos==nil and next(KeyHoldStates)==nil)
+ if event=="lost" then
+  assert(isBypassedActionNow() and HookState.BypassReason=="Window unfocused")
+  callbacks.focused()
+ end
+ assert(not isBypassedActionNow())
+end
+focused={}
+assert(isBypassedActionNow() and HookState.BypassReason=="Typing")
+return true
+`);
+});
+
+test('chat releases cannot create combat timers; accepted F/skill releases keep their grace windows', async () => {
+  await checkLuau('accepted-releases', inputFixture + `
+local function pollMobility()
+ ${between(vendor, '    local gameplayInput =', '    if canLock and not hardHoldBypass')}
+ return hardHoldBypass
+end
+focused={}; keys.R=true; keys.F=true
+assert(not pollMobility())
+for _, key in ipairs({"R","F","Z"}) do callbacks.ended({KeyCode=key}) end
+assert(HookState.AbilityBypassUntil==0 and HookState.SkillFBypassUntil==0)
+keys={}
+assert(HookState.LastSkillRelTick==0)
+focused=nil
+KeyHoldStates.F=true; HookState.ActiveSkillKey="F"
+callbacks.ended({KeyCode="F"})
+assert(HookState.ActiveSkillKey==nil and HookState.SkillFBypassUntil==now+0.50)
+assert(isBypassedActionNow())
+now+=0.51
+assert(not isBypassedActionNow())
+KeyHoldStates.Z=true; HookState.ActiveSkillKey="Z"
+callbacks.ended({KeyCode="Z"})
+assert(HookState.LastSkillRelTick==now and Env.__BFLastSkillRelTick==now)
+assert(KeyHoldStates.Z==nil)
+return true
+`);
+});
+
+test('weapon swap clears the former F hold and preserves a real combat key through release', async () => {
+  const swap = between(vendor, '    if eqTool ~= HookState.EquippedTool then', '    local shotOrigin = getWeaponShotOrigin');
+  await checkLuau('tool-swap-input', inputFixture + `
+local function swapTool(eqTool)
+ ${swap}
+ HookState.EquippedTool=eqTool
+end
+HookState.EquippedTool={}; HookState.ActiveSkillKey="F"; HookState.ToolHolding=true
+swapTool({})
+HookState.ToolHolding=true
+assert(not isBypassedActionNow())
+keys.Z=true
+swapTool({})
+assert(HookState.ActiveSkillKey=="Z" and Env.__BFActiveSkillKey=="Z" and KeyHoldStates.Z)
+keys.Z=nil
+callbacks.ended({KeyCode="Z"})
+assert(HookState.LastSkillRelTick==now)
+return true
+`);
+});
+
+test('late modules and failed hooks retry without stacking; reload retains native Mouse data', async () => {
+  const installer = between(vendor, '-- OLO hook lifecycle:', '-- 5. PLAYER ESP');
+  await checkLuau('hook-retry-lifecycle', `
+local now, alive, ready = 0, true, false
+local os={clock=function() return now end}
+local Env, HookState = {}, {RunToken=1,PredPos="aim"}
+local modules, hooks, metas, counts = {}, {}, {}, {}
+local failedTarget=nil
+local function module(value, children)
+ return {value=value,IsA=function(_,s) return s=="ModuleScript" end,
+ FindFirstChild=function(_,name) return (children or {})[name] end}
+end
+local function require(m)
+ if m.yieldOnce then m.yieldOnce=nil; coroutine.yield("module pending") end
+ return m.value
+end
+local ReplicatedStorage={FindFirstChild=function(_,name) return modules[name] end}
+local currentMouse={}
+local LocalPlayer={GetMouse=function() return currentMouse end}
+local pending={}
+local task={spawn=function(fn)
+ local co=coroutine.create(fn)
+ local ok,err=coroutine.resume(co)
+ assert(ok,err)
+ if coroutine.status(co)=="suspended" then table.insert(pending,co) end
+end}
+local game={}
+local function getrawmetatable(t) return getmetatable(t) end
+local function setreadonly() end
+local function newcclosure(fn) return fn end
+local function checkcaller() return false end
+local function getnamecallmethod() return "FireServer" end
+local function hookfunction(target, replacement)
+ if target==failedTarget then failedTarget=nil; error("temporary hook failure") end
+ counts[target]=(counts[target] or 0)+1; hooks[target]=replacement
+ return target
+end
+local function hookmetamethod(_,name,replacement)
+ counts[name]=(counts[name] or 0)+1; metas[name]=replacement
+ return function(_,key) return "native-"..tostring(key) end
+end
+local function isSilentHookReady() return ready end
+local function getEffectiveAimPos() return HookState.PredPos end
+local function getHookHitCFrame() return "aim-hit" end
+local function redirectRemoteArgs() return false end
+local function isAllowedGunOrSkillRemoteName() return false end
+local function session()
+ local state={alive=true}
+ state.IsAlive=function() return state.alive end
+ return state
+end
+local function boot(Session, MyRunToken)
+ ${installer}
+ return refreshCombatHooks, CombatHooks
+end
+local firstSession=session()
+local unsupportedMouse={Hit="do-not-remove"}
+modules.Mouse=module(unsupportedMouse)
+local refresh, registry=boot(firstSession,1)
+assert(counts.__index==1 and counts.__namecall==1)
+HookState.ClearRSMouseFn()
+assert(unsupportedMouse.Hit=="do-not-remove" and not HookState.RSMouseHooked)
+local fromMouse=function(ctx) return "native",ctx end
+modules.MovesetUtil={FindFirstChild=function(_,name) return name=="Aim" and module({fromMouse=fromMouse}) or nil end}
+local mouse=setmetatable({Hit="original-hit"},{__index=function(_,key) return "native-"..key end})
+modules.Mouse=module(mouse)
+now=3; refresh(now)
+assert(counts[fromMouse]==1 and HookState.RSMouseHooked)
+assert(rawget(mouse,"Hit")==nil and mouse.Hit=="original-hit")
+assert(hooks[fromMouse]("ctx")=="native")
+ready=true
+assert(hooks[fromMouse]({})=="aim" and mouse.Hit=="aim-hit")
+ready=false
+mouse.Hit="latest-native-hit"
+assert(mouse.Hit=="latest-native-hit")
+now=6; refresh(now)
+assert(counts[fromMouse]==1 and counts.__index==1 and counts.__namecall==1)
+local getPoint=function() return "original-point" end
+modules.Util=module({GetMousePoint=getPoint})
+failedTarget=getPoint
+now=9; refresh(now)
+assert(registry.Errors.Position and not counts[getPoint])
+now=12; refresh(now)
+assert(counts[getPoint]==1 and registry.Errors.Position==nil)
+assert(hooks[getPoint]() == "original-point")
+-- A module function replaced later is installed once, independently of older functions.
+local replacement=function() return "new-native" end
+modules.MovesetUtil={FindFirstChild=function() return module({fromMouse=replacement}) end}
+now=15; refresh(now)
+assert(counts[replacement]==1)
+now=18; refresh(now)
+assert(counts[replacement]==1)
+local oldMeta=getmetatable(mouse).__index
+firstSession.alive=false; HookState.RunToken=2
+local secondSession=session()
+modules.Mouse=nil -- A reload must not discard native values while the module is absent.
+local refresh2=boot(secondSession,2)
+assert(getmetatable(mouse).__index==oldMeta and mouse.Hit=="latest-native-hit")
+assert(counts.__index==1 and counts.__namecall==1 and counts[fromMouse]==1)
+modules.Mouse=module(mouse)
+currentMouse={}
+now=21; refresh2(now)
+assert(HookState.PlayerMouse==currentMouse and mouse.Hit=="latest-native-hit")
+local mouseB=setmetatable({Hit="B-native"},{__index=function(_,key) return "B-"..key end})
+modules.Mouse=module(mouseB)
+now=24; refresh2(now)
+mouseB.Hit="B-updated"
+modules.Mouse=module(mouse)
+now=27; refresh2(now)
+assert(mouse.Hit=="latest-native-hit" and mouseB.Hit=="B-updated")
+assert(getmetatable(mouse).__index==oldMeta)
+-- An old require resumes after a new session has already installed another Mouse.
+local obsoleteMouse=setmetatable({Hit="obsolete"},{__index=function() return "obsolete" end})
+local delayed=module(obsoleteMouse); delayed.yieldOnce=true
+modules.Mouse=delayed
+now=30; refresh2(now)
+assert(#pending==1)
+secondSession.alive=false; HookState.RunToken=3
+local thirdSession=session()
+modules.Mouse=module(mouseB)
+local refresh3=boot(thirdSession,3)
+assert(HookState.RSMouseTable==mouseB)
+local ok,err=coroutine.resume(pending[1]); assert(ok,err)
+assert(HookState.RSMouseTable==mouseB and mouseB.Hit=="B-updated")
+assert(registry.MouseTables[obsoleteMouse]==nil and registry.Errors.Mouse==nil)
+thirdSession.alive=false
+local later=function() end
+modules.MovesetUtil={FindFirstChild=function() return module({fromMouse=later}) end}
+now=33; refresh3(now)
+assert(counts[later]==nil)
+return true
+`);
+});
+
+test('a transient frame failure clears stale aim, records the error and recovers next frame', async () => {
+  const wrapper = between(vendor, '-- A transient despawn/streaming failure', '-- Post-Camera Player ESP Loop');
+  await checkLuau('frame-recovery', `
+local frames, callbacks, warnings=0,{},0
+local os={clock=function() return 100 end}
+local function warn() warnings+=1 end
+local HookState={Active=true,AllowMouseOverride=true,PredPos={},TargetPlayer={}}
+local RunService={RenderStepped="render"}
+local Session={Bind=function(signal,fn) callbacks[signal]=fn end}
+local function updateCombatFrame(dt)
+ frames+=1
+ if frames==1 then error("target despawned") end
+ HookState.Active=true; HookState.AllowMouseOverride=true; HookState.PredPos={}
+end
+${wrapper}
+callbacks.render(1/60)
+assert(not HookState.Active and not HookState.AllowMouseOverride and HookState.PredPos==nil)
+assert(HookState.TargetPlayer==nil and combatErrorCount==1 and combatFrameError and warnings==1)
+callbacks.render(1/60)
+assert(HookState.Active and HookState.PredPos and combatFrameError==nil and combatErrorCount==1)
+assert(string.find(combatLastError,"target despawned",1,true))
+return true
+`);
 });
