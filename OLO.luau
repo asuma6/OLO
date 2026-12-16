@@ -1,0 +1,1143 @@
+-- Client-side LocalScript. Set the Roblox image asset ID here.
+local ICON_ID = "139314298804692"
+
+local VERSION = "v0.0.20"
+
+local function mount(playerGui, iconId)
+	local previous = playerGui:FindFirstChild("OLO")
+	if previous then previous:Destroy() end
+
+	local id = (iconId or ""):match("%d+")
+	local accent = Color3.fromHex("00FFCC")
+	local background = Color3.fromHex("090E0D")
+	local white = Color3.fromHex("F1FAF8")
+	local muted = Color3.fromHex("A0B6B1")
+	local line = Color3.fromHex("243833")
+	-- Keep source strings so switching languages never translates user names or setting values.
+	local language = "en"
+	local translations = {
+		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定",
+		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
+		["Mega Aura"]="Mega Aura", ["Target NPCs"]="NPCを標的", ["Waiting for Buddha transformation"]="大仏変身待ち",
+		["Equip Melee or Sword"]="格闘または剣を装備してください", ["Combat controller unavailable"]="戦闘コントローラー未対応・待機中",
+		["No NPC target"]="NPCの標的なし", ["Active"]="動作中",
+		["Buddha transformation only. Equip Melee or Sword. Attack range: 1000 studs (client request; server limits still apply)."]="大仏変身中のみ。格闘または剣を装備。要求範囲: 1000 studs（サーバー側の制限が優先されます）。",
+		["Box Style"]="枠の種類", Corner="四隅", Off="非表示",
+		["Chams Highlights"]="ハイライト", ["Health Bar"]="体力バー", Skeleton="骨格",
+		Tracers="トレーサー", ["Offscreen Arrows"]="画面外の矢印", ["Hide Allies / Team"]="味方を非表示",
+		["Max Distance"]="最大距離", ["Name & Level"]="名前・レベル", ["Health Text"]="体力の数値",
+		["Distance (m)"]="距離（m）", ["Bounty / Safe / Ken"]="懸賞金・安全地帯・見聞色",
+		["Fruit / Tool"]="果実・装備", ["Show SafeZone"]="安全地帯を表示",
+		["Click to change. Max Distance: 250 to 20000, in steps of 250."]="クリックで変更。最大距離は250〜20000（250刻み）。",
+		["FPS Counter"]="FPSカウンター", Ping="通信遅延", ["Player List"]="プレイヤー一覧",
+		["3D Prediction"]="3D予測", ["Combat Settings"]="戦闘の詳細設定",
+		["Combat runtime not loaded."]="戦闘機能は未読込です。",
+		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
+		["Speed (studs/s)"]="速度（studs/秒）",
+		["WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s."]="WASD: カメラ方向へ移動。Space: 上昇。左Ctrl: 下降。速度: 1〜300 studs/秒。",
+		["Save / Load Configuration"]="設定の保存・読み込み", ["Save Config"]="設定を保存", ["Load Config"]="設定を読み込む",
+		["Language: English"]="言語: 日本語",
+		["Save all feature options and positions, including Fly and HUD. Loading restores the saved ON/OFF states."]="飛行・HUDを含む設定と位置を保存します。読み込み時は保存したON/OFF状態に戻ります。",
+		["Busy. Please wait."]="処理中です。お待ちください。",
+		["Cannot load runtime. Check your connection."]="機能を読み込めません。接続を確認してください。",
+		["Configuration saved to file."]="設定をファイルに保存しました。",
+		["Saved for this session (filesystem unavailable)."]="このセッション内に保存しました（ファイル保存非対応）。",
+		["No saved configuration. Save one first."]="保存された設定がありません。先に保存してください。",
+		["Invalid configuration format or account mismatch."]="設定の形式またはアカウントが一致しません。",
+		["Configuration loaded."]="設定を読み込みました。",
+		["Loading headshot..."]="顔画像を読み込み中…", ["Headshot unavailable. Reopen OLO to retry."]="顔画像を取得できません。OLOを開き直してください。",
+		["Loading runtime..."]="機能を読み込み中…", ["Loading Player ESP..."]="プレイヤーESPを読み込み中…",
+		["Enable Silent Aim to start."]="照準補正をONにすると開始します。",
+		["Player ESP: OFF. Enable to start."]="プレイヤーESP: OFF。ONにすると開始します。",
+		Standby="待機", Unknown="不明", Connected="接続済み", Disconnected="未接続", None="なし",
+		Ready="準備完了", Disabled="無効", Stopped="停止中", Typing="文字入力中", Respawning="リスポーン中",
+		["No camera"]="カメラなし", ["Window unfocused"]="ウィンドウ非アクティブ", ["No Weapon"]="武器未装備",
+		["No eligible target"]="対象なし", ["Waiting for activation key"]="操作キー待ち", ["Focus target unavailable"]="固定対象を取得できません",
+		["F skill"]="Fスキル使用中", ["F skill holding"]="Fスキル保持中", ["Excluded action"]="対象外の操作",
+		["Movement/ability key"]="移動・能力キー操作中", ["Movement/skill release"]="移動・スキル解放直後",
+		["Fruit M1"]="果実の通常攻撃中", ["Fruit M1 release"]="果実の通常攻撃直後", ["Waiting for combat skill"]="戦闘スキル待ち",
+		["Update error"]="更新エラー", ["NPC Aim"]="NPCを照準中", ["Chat/Box"]="チャット入力中",
+		Dialogue="会話中", ["Menu Click"]="メニュー操作中", UI="画面を操作中", ["Dialogue/UI"]="会話・画面操作中",
+		Interact="操作対象を優先", ["Fruit/Drop"]="果実・ドロップを優先", ["NPC/Fruit"]="NPC・果実を優先", NPC="NPCを優先",
+		["Movement/skill bypass"]="移動・スキルによる一時停止",
+		["OLO / Combat"]="OLO / 戦闘", ["Silent Aim Core"]="照準補正の基本設定",
+		["3D Prediction (X/Y/Z)"]="3D予測（X/Y/Z）", Mode="動作モード", ["Silent Key"]="照準補正キー",
+		["Focus 1 Enemy"]="対象を1人に固定", ["Focus Target"]="固定する対象", ["Focus Key"]="対象固定キー",
+		["Safe NPC / Fruit"]="NPC・果実を優先", ["Auto Buso"]="武装色を自動使用", ["Skills (Z/X/C/V)"]="スキル（Z/X/C/V）",
+		["Guns & M1"]="銃・通常攻撃", ["Auto Face on Skill"]="スキル時に向く", HitPart="狙う部位", Priority="対象の優先順位",
+		["Sticky Lock"]="対象を維持", ["Team / Ally Check"]="味方を除外", ["Ignore SafeZone"]="安全地帯を除外",
+		["Use FOV Circle"]="視野範囲で制限", ["Show FOV"]="視野範囲を表示", ["Show Lead Dot"]="予測位置を表示",
+		["FOV Radius"]="視野範囲の半径", ["Auto Ping Lead"]="通信遅延を補正", ["Auto Gun Speed"]="弾速を自動取得",
+		["Gravity / Air Y"]="重力・空中を補正", ["Accel / Dash Lead"]="移動・加速を予測",
+		["Predict X"]="X方向の予測", ["Predict Y"]="Y方向の予測", ["Predict Z"]="Z方向の予測",
+		["Skill Speed"]="スキル速度", ["Cast Lead (ms)"]="発動の先読み（ms）", ["Hit Chance"]="命中率",
+		["Menu Key"]="メニューキー", ["Unload Script"]="機能を終了", Always="常時", Hold="押している間", Toggle="切り替え",
+		Chest="胸", RootPart="胴体の中心", ["Closest Body"]="最も近い部位", Crosshair="照準に近い順", Closest="距離が近い順",
+		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
+		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
+		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
+	}
+	local translate
+	translate = function(text)
+		if language == "en" then return text end
+		if translations[text] then return translations[text] end
+		local feature = text:match("^Right%-click (.-) to show or hide options%.$")
+		if feature then return translate(feature) .. "を右クリックしてオプションを開閉します。" end
+		local name = text:match("^Welcome, (.*)$")
+		if name then return "ようこそ、" .. name end
+		local days = text:match("^Account age: (%d+) days$")
+		if days then return "アカウント経過日数: " .. days .. "日" end
+		local membership = text:match("^Membership: (.*)$")
+		if membership then return "メンバーシップ: " .. (membership == "Premium" and "プレミアム" or "標準") end
+		local count = text:match("^Players %((%d+)%)")
+		if count then return "プレイヤー（" .. count .. "）" .. text:sub(#("Players (" .. count .. ")") + 1) end
+		local target, distance, suffix = text:match("^FOCUS: (.*) %((%d+)m%)(.*)$")
+		if target then return "固定: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+		target, distance, suffix = text:match("^Lock: (.*) %((%d+)m%)(.*)$")
+		if target then return "対象: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+		local hidden = text:match("^(.-): Hide$")
+		if hidden then return hidden .. ": 非表示" end
+		target = text:match("^FOCUS: (.*) %(Draw Weapon%)$")
+		if target then return "固定: " .. target .. "（武器未装備）" end
+		target = text:match("^FOCUS: (.*) %(Wait%)$")
+		if target then return "固定: " .. target .. "（待機）" end
+		local reason = text:match("^Silent: Safe %((.*)%)$")
+		if reason then return "照準補正: 一時停止（" .. translate(reason) .. "）" end
+		-- Translate only structured UI fields, preserving names, raw errors and file paths.
+		if text:find("\n", 1, true) then
+			local parts = {}; for part in (text .. "\n"):gmatch("(.-)\n") do table.insert(parts, translate(part)) end
+			return table.concat(parts, "\n")
+		end
+		if text:find(" | ", 1, true) then
+			local parts = {}; for part in (text .. " | "):gmatch("(.-) | ") do table.insert(parts, translate(part)) end
+			return table.concat(parts, " | ")
+		end
+		local key, value = text:match("^(.-): (.*)$")
+		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
+			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
+			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Mega Aura"]="Mega Aura",
+			File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
+		if key and fields[key] then
+			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
+			return fields[key] .. ": " .. (raw and value or translate(value))
+		end
+		if text == "unavailable" then return "取得不可" end
+		return text
+	end
+	local textRecords = {}
+	local textConnections = {}
+	local function refreshText(record)
+		local control = record.control
+		if record.updating or (control.Text == record.output and record.language == language) then return end
+		if control.Text ~= record.output then record.source = control.Text end
+		local output = translate(record.source)
+		record.output = output; record.language = language
+		if control.Text ~= output then record.updating = true; control.Text = output; record.updating = false end
+	end
+	local function registerText(control)
+		if control.ClassName ~= "TextLabel" and control.ClassName ~= "TextButton" then return end
+		local record = {control = control, source = control.Text, output = control.Text}
+		table.insert(textRecords, record)
+		table.insert(textConnections, control:GetPropertyChangedSignal("Text"):Connect(function() refreshText(record) end))
+		refreshText(record)
+	end
+	local function refreshLanguage()
+		for _, record in ipairs(textRecords) do refreshText(record) end
+	end
+	local function create(class, parent, props)
+		local item = Instance.new(class)
+		for key, value in pairs(props) do item[key] = value end
+		item.Parent = parent
+		if props.Text ~= nil then registerText(item) end
+		return item
+	end
+	local function finish(box, radius)
+		create("UICorner", box, {CornerRadius = UDim.new(0, radius)})
+		return create("UIStroke", box, {Color = line, Thickness = 1})
+	end
+	local function label(parent, value, y, height, size, color, bold)
+		return create("TextLabel", parent, {
+			Name = "Label", Text = value, TextSize = size, TextColor3 = color,
+			Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+			TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
+			BackgroundTransparency = 1, Position = UDim2.fromOffset(0, y),
+			Size = UDim2.new(1, 0, 0, height),
+		})
+	end
+	local gui = create("ScreenGui", nil, {
+		Name = "OLO", ResetOnSpawn = false, AutoLocalize = false,
+		ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	})
+	local launcher = create("ImageButton", gui, {
+		Name = "ToggleOLO", Size = UDim2.fromOffset(56, 56),
+		Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.new(),
+		BorderSizePixel = 0, AutoButtonColor = false, ScaleType = Enum.ScaleType.Fit,
+		Image = id and ("rbxassetid://" .. id) or "",
+	})
+	local outline = finish(launcher, 12)
+	local fallback = label(launcher, "OLO", 0, 56, 14, accent, true)
+	fallback.TextXAlignment = Enum.TextXAlignment.Center
+	local function updateImage() fallback.Visible = not id or not launcher.IsLoaded end
+	launcher:GetPropertyChangedSignal("IsLoaded"):Connect(updateImage)
+	updateImage()
+	local panel = create("Frame", gui, {
+		Name = "Window", Visible = false, Active = true,
+		BackgroundColor3 = background, BorderSizePixel = 0,
+	})
+	finish(panel, 16)
+	local panelMoved = false
+	local function clampPosition(target, x, y)
+		local viewport, size = gui.AbsoluteSize, target.AbsoluteSize
+		target.Position = UDim2.fromOffset(math.clamp(x, 0, math.max(0, viewport.X - size.X)),
+			math.clamp(y, 0, math.max(0, viewport.Y - size.Y)))
+	end
+	local function layout()
+		local viewport = gui.AbsoluteSize
+		local beside = viewport.Y < 350 and viewport.X >= 390
+		local x, y = beside and 80 or 12, beside and 12 or 80
+		panel.Size = UDim2.fromOffset(math.clamp(viewport.X - x - 12, 1, 900),
+			math.clamp(viewport.Y - y - 12, 1, 680))
+		if not panelMoved then panel.Position = UDim2.fromOffset(x, y) end
+		clampPosition(panel, panel.Position.X.Offset, panel.Position.Y.Offset)
+		clampPosition(launcher, launcher.Position.X.Offset, launcher.Position.Y.Offset)
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+	local header = create("Frame", panel, {
+		Name = "Header", BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(20, 12), Size = UDim2.new(1, -40, 0, 40),
+	})
+	label(header, "OLO", 0, 40, 24, white, true)
+	local version = label(header, VERSION, 0, 40, 13, accent, false)
+	version.TextXAlignment = Enum.TextXAlignment.Right
+	-- Drag only the launcher or title bar, leaving controls and scrolling independent.
+	local inputService = game:GetService("UserInputService")
+	local dragConnections = {}
+	local drag
+	local suppressLauncher = false
+	local dragHandle = create("TextButton", header, {
+		Name = "DragHandle", Text = "", BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1), Active = true, AutoButtonColor = false,
+	})
+	local function bindDrag(handle, target)
+		table.insert(dragConnections, handle.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			if target == launcher then suppressLauncher = false end
+			drag = {target = target, x = input.Position.X, y = input.Position.Y,
+				left = target.Position.X.Offset, top = target.Position.Y.Offset, moved = false}
+		end))
+	end
+	local function updateDrag(input)
+		if not drag then return end
+		local dx, dy = input.Position.X - drag.x, input.Position.Y - drag.y
+		if not drag.moved and dx * dx + dy * dy < 25 then return end
+		drag.moved = true
+		if drag.target == launcher then suppressLauncher = true elseif drag.target == panel then panelMoved = true end
+		clampPosition(drag.target, drag.left + dx, drag.top + dy)
+	end
+	bindDrag(launcher, launcher)
+	bindDrag(dragHandle, panel)
+	table.insert(dragConnections, inputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then updateDrag(input) end
+	end))
+	table.insert(dragConnections, inputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			updateDrag(input)
+			drag = nil
+		end
+	end))
+	table.insert(dragConnections, inputService.WindowFocusReleased:Connect(function() drag = nil end))
+	gui.Destroying:Connect(function()
+		drag = nil
+		for _, connection in ipairs(dragConnections) do connection:Disconnect() end
+	end)
+	local nav = create("Frame", panel, {
+		Name = "Tabs", Position = UDim2.fromOffset(16, 58),
+		Size = UDim2.new(1, -32, 0, 46), BackgroundColor3 = line, BorderSizePixel = 0,
+	})
+	local body = create("ScrollingFrame", panel, {
+		Name = "Content", BackgroundTransparency = 1, BorderSizePixel = 0,
+		Position = UDim2.fromOffset(20, 114), Size = UDim2.new(1, -40, 1, -128),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
+		ScrollBarImageColor3 = accent,
+	})
+	local runService = game:GetService("RunService")
+
+	-- Complete pinned Delta runtime, shared by Combat and Visuals.
+	local env = type(getgenv) == "function" and getgenv() or _G
+	if env.__OLOAim then
+		env.__OLOAim.enabled = false
+		env.__OLOAim.active = false
+		env.__OLOAim.alive = false
+	end
+	local aim = {enabled = false, prediction = true, alive = true, active = false}
+	local aimConnections = {}
+	local aimStatus
+	local combat
+	local loading = false
+	local combatError
+	local visualStatus
+	local visualControls = {}
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/f2f08952082b77f494c1de60ed62c200f409fdc8/"
+	local function stopCombat()
+		if combat then combat.Stop(); combat = nil end
+	end
+	local function ensureRuntime()
+		if not aim.alive or loading then return false end
+		if combat and not combat.IsAlive() then combat = nil end
+		if combat then return true end
+		loading = true
+		combatError = nil
+		local ok, result = pcall(function()
+			local source = game:HttpGet(combatRoot .. "vendor/DeltaCombat.luau")
+			local chunk, compileError = loadstring(source, "OLO/DeltaCombat")
+			if not chunk then error(compileError) end
+			local api = chunk()
+			if type(api) ~= "table" or api.Version ~= "OLO-Delta-2" then
+				error("Unexpected combat module")
+			end
+			return api
+		end)
+		loading = false
+		if not ok then
+			combatError = tostring(result)
+			if type(env.__BFSilentStop) == "function" then pcall(env.__BFSilentStop) end
+			warn("OLO runtime: " .. combatError)
+			return false
+		end
+		combat = result
+		if not aim.alive then stopCombat(); return false end
+		local runtimeGui = combat.GetUI and combat.GetUI()
+		if runtimeGui and runtimeGui.GetDescendants then
+			for _, control in ipairs(runtimeGui:GetDescendants()) do registerText(control) end
+			table.insert(textConnections, runtimeGui.DescendantAdded:Connect(registerText))
+		end
+		combat.SetPrediction(aim.prediction)
+		return true
+	end
+	local function setCombat(key, value)
+		if loading or not aim.alive then return false end
+		if combat and not combat.IsAlive() then combat = nil end
+		if key == "enabled" and value and not ensureRuntime() then return false end
+		if combat then
+			if key == "enabled" then combat.SetEnabled(value) end
+			if key == "prediction" then combat.SetPrediction(value) end
+		end
+		aim[key] = value
+		return true
+	end
+	local function setVisual(key, value)
+		if not ensureRuntime() then return false end
+		return combat.SetESPOption(key, value)
+	end
+	table.insert(aimConnections, runService.RenderStepped:Connect(function()
+		if combat and not combat.IsAlive() then
+			combat = nil
+			aim.enabled = false
+			aim.active = false
+		end
+		if combat then
+			local status = combat.GetStatus()
+			aim.enabled = status.Enabled
+			aim.prediction = status.Prediction
+			aim.active = status.Active
+			if aimStatus then
+				local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
+					or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
+				aimStatus.Text = "Target: " .. tostring(status.Target)
+					.. " | Active: " .. (status.Active and "ON" or "Standby")
+					.. "\nState: " .. (status.ReasonText or status.Reason or "Unknown")
+					.. "\nTool: " .. tostring(status.Tool) .. " | Mouse: " .. (status.ModuleMouse and "Connected" or "Disconnected")
+					.. "\n" .. detail
+			end
+		end
+		if not combat and aimStatus then
+			aimStatus.Text = loading and "Loading runtime..."
+				or combatError and ("Load failed: " .. combatError)
+				or "Enable Silent Aim to start."
+		end
+		if visualStatus then
+			visualStatus.Text = loading and "Loading Player ESP..."
+				or combatError and ("Load failed: " .. combatError)
+				or combat and (combat.GetESPSettings().Enabled and "Player ESP: ON" or "Player ESP: OFF")
+				or "Player ESP: OFF. Enable to start."
+		end
+		for _, sync in ipairs(visualControls) do sync() end
+	end))
+	-- End shared runtime controller.
+
+	gui.Destroying:Connect(function()
+		aim.alive = false
+		aim.active = false
+		stopCombat()
+		for _, connection in ipairs(aimConnections) do connection:Disconnect() end
+	end)
+
+	local function visualOption(page, title, key, y, values, fallbackValue)
+		local button = create("TextButton", page, {
+			Name = key, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+			BackgroundColor3 = background, BorderSizePixel = 0, Text = "",
+			AutoButtonColor = true, Active = true, Selectable = true,
+		})
+		finish(button, 6)
+		local titleLabel = label(button, title, 0, 38, 14, white, false)
+		titleLabel.Position = UDim2.fromOffset(10, 0)
+		titleLabel.Size = UDim2.new(0.65, -10, 0, 38)
+		local status
+		if key == "MaxDistance" then
+			status = create("TextBox", button, {
+				Name = "Value", Text = "", TextSize = 13, TextColor3 = accent,
+				Font = Enum.Font.GothamBold, BackgroundTransparency = 1,
+				ClearTextOnFocus = false,
+			})
+		else
+			status = label(button, "", 0, 38, 13, muted, true)
+		end
+		status.Position = UDim2.fromScale(0.65, 0)
+		status.Size = UDim2.new(0.35, -10, 0, 38)
+		status.TextXAlignment = Enum.TextXAlignment.Right
+		local function current()
+			if combat and combat.IsAlive() then return combat.GetESPSettings()[key] end
+			return fallbackValue
+		end
+		local function sync()
+			if key == "MaxDistance" and status:IsFocused() then return end
+			local value = current()
+			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
+			status.TextColor3 = value ~= false and value ~= "Off" and accent or muted
+		end
+		sync()
+		table.insert(visualControls, sync)
+		if key == "MaxDistance" then
+			status.FocusLost:Connect(function()
+				local value = tonumber(status.Text)
+				if value and value == value and math.abs(value) < math.huge then
+					setVisual(key, math.clamp(math.floor(value / 250 + 0.5) * 250, 250, 20000))
+				end
+				sync()
+			end)
+			return
+		end
+		button.Activated:Connect(function()
+			local value = current()
+			if values then
+				local index = table.find(values, value) or 0
+				value = values[index % #values + 1]
+			else
+				value = not value
+			end
+			setVisual(key, value)
+			sync()
+		end)
+	end
+
+	-- Keep feature switches visible; right-click reveals their optional controls.
+	local function featureOptions(page, button, y, height, title)
+		local options = create("Frame", page, {
+			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false,
+			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, height),
+		})
+		local arrow = create("TextLabel", button, {
+			Name = "OptionsArrow", Text = "▶", TextSize = 12, TextColor3 = accent,
+			Font = Enum.Font.GothamBold, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(18, 38),
+		})
+		local titleLabel = button:FindFirstChild("Label")
+		if titleLabel then
+			titleLabel.Position = UDim2.fromOffset(30, 0)
+			titleLabel.Size = UDim2.new(0.65, -30, 0, 38)
+		else
+			create("UIPadding", button, {PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 24)})
+		end
+		local hint = label(page, "Right-click " .. title .. " to show or hide options.", y, 48, 14, muted, false)
+		hint.Name = "OptionsHint"
+		local function resize()
+			arrow.Text = options.Visible and "▼" or "▶"
+			local bottom = y + (options.Visible and height or 0)
+			hint.Position = UDim2.fromOffset(0, bottom)
+			page.Size = UDim2.new(1, -6, 0, bottom + 48)
+		end
+		button.MouseButton2Click:Connect(function()
+			options.Visible = not options.Visible
+			body.CanvasPosition = Vector2.zero
+			resize()
+		end)
+		resize()
+		return options
+	end
+
+	-- Local movement and HUD do not load or enable the combat runtime.
+	local players = game:GetService("Players")
+	local localSettings = {Fly = {Enabled = false, Speed = 60},
+		MegaAura = {Enabled = false, NPC = false},
+		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true}}
+
+	local focused = true
+	-- Mega Aura uses the equipped melee tool and the game's existing combat controller.
+	-- No target parts, character sizes or remote arguments are changed.
+	local auraState = "Disabled"
+	local auraError
+	local auraController, auraOriginalRange
+	local auraAppliedRange = 1000
+	local auraNextAttack, auraNextLookup = 0, 0
+	local auraFramework, auraLoading
+	local auraGeneration = 0
+	local function restoreAuraRange()
+		if auraController and auraController.hitboxMagnitude == auraAppliedRange then
+			auraController.hitboxMagnitude = auraOriginalRange
+		end
+		auraController, auraOriginalRange = nil, nil
+	end
+	local function stopAura()
+		auraGeneration += 1
+		auraLoading = false
+		restoreAuraRange()
+		auraNextAttack = 0
+	end
+	local function findAuraController()
+		if not auraFramework then return nil end
+		local controller = auraFramework.activeController
+		if type(controller) == "table" and type(controller.hitboxMagnitude) == "number" then return controller end
+		return nil
+	end
+	-- NPC characters are models with a Humanoid that are not owned by any player.
+	local function findNearestNPC()
+		local character = players.LocalPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root then return nil end
+		local nearest, nearestDist = nil, math.huge
+		for _, model in ipairs(workspace:GetDescendants()) do
+			if model:IsA("Model") and model ~= character then
+				local npcPlayer = players:GetPlayerFromCharacter(model)
+				if not npcPlayer then
+					local humanoid = model:FindFirstChildOfClass("Humanoid")
+					local npcRoot = model:FindFirstChild("HumanoidRootPart")
+					if humanoid and npcRoot and humanoid.Health > 0 then
+						local dist = (npcRoot.Position - root.Position).Magnitude
+						if dist < nearestDist then
+							nearestDist = dist
+							nearest = model
+						end
+					end
+				end
+			end
+		end
+		return nearest
+	end
+	local function loadAuraFramework(now)
+		if auraLoading or now < auraNextLookup then return end
+		auraNextLookup = now + 2
+		-- CombatFramework may live under PlayerScripts, ReplicatedStorage.Modules, or ReplicatedStorage.
+		local function findAuraModule()
+			local scripts = players.LocalPlayer:FindFirstChild("PlayerScripts")
+			if scripts then
+				local candidate = scripts:FindFirstChild("CombatFramework")
+				if candidate and candidate:IsA("ModuleScript") then
+					return candidate, "PlayerScripts.CombatFramework"
+				end
+			end
+			local ok, rs = pcall(function() return game:GetService("ReplicatedStorage") end)
+			if ok and rs then
+				local mods = rs:FindFirstChild("Modules")
+				if mods then
+					local candidate = mods:FindFirstChild("CombatFramework")
+					if candidate and candidate:IsA("ModuleScript") then
+						return candidate, "ReplicatedStorage.Modules.CombatFramework"
+					end
+				end
+				local candidate = rs:FindFirstChild("CombatFramework")
+				if candidate and candidate:IsA("ModuleScript") then
+					return candidate, "ReplicatedStorage.CombatFramework"
+				end
+			end
+			return nil, ""
+		end
+		local module, modulePath = findAuraModule()
+		if not module then
+			auraError = "CombatFramework not found (searched PlayerScripts, ReplicatedStorage.Modules, ReplicatedStorage)"
+			return
+		end
+		auraLoading = true
+		local generation = auraGeneration
+		task.spawn(function()
+			local ok, result = pcall(function()
+				local loaded = require(module)
+				-- Direct property access first: works without upvalue inspection APIs.
+				if type(loaded) == "table" and type(loaded.activeController) == "table" then
+					return loaded
+				end
+				-- Fall back to upvalue inspection if the executor provides it.
+				local inspectMany = env.getupvalues or (debug and debug.getupvalues)
+				local inspectOne = env.getupvalue or (debug and debug.getupvalue)
+				local queue, seen = {{value = loaded, depth = 0}}, {}
+				local cursor, inspected = 1, false
+				local function enqueue(value, depth)
+					if #queue < 256 and depth <= 4 and (type(value) == "table" or type(value) == "function") then
+						table.insert(queue, {value = value, depth = depth})
+					end
+				end
+				while cursor <= #queue do
+					local entry = queue[cursor]; cursor += 1
+					local value, depth = entry.value, entry.depth
+					if not seen[value] then
+						seen[value] = true
+						if type(value) == "table" then
+							local controller = rawget(value, "activeController")
+							if type(controller) == "table" then return value end
+							for _, child in next, value do enqueue(child, depth + 1) end
+						elseif depth < 4 then
+							if type(inspectMany) == "function" then
+								local success, values = pcall(inspectMany, value)
+								if success and type(values) == "table" then
+									inspected = true
+									for _, child in next, values do enqueue(child, depth + 1) end
+								end
+							end
+							if type(inspectOne) == "function" then
+								for index = 1, 64 do
+									local success, first, second = pcall(inspectOne, value, index)
+									if not success or (first == nil and second == nil) then break end
+									inspected = true
+									-- Lua debug APIs return name,value; executors may return value only.
+									enqueue(first, depth + 1); enqueue(second, depth + 1)
+								end
+							end
+						end
+					end
+				end
+				-- Direct property already checked above. If no upvalue API exists and we
+				-- found no controller through the BFS, report it as unavailable.
+				if type(inspectMany) ~= "function" and type(inspectOne) ~= "function" then
+					error("CombatFramework exports no activeController; upvalue inspection unavailable", 0)
+				end
+				error("CombatFramework activeController not found in " .. modulePath, 0)
+			end)
+			if generation ~= auraGeneration or not aim.alive then return end
+			auraLoading = false
+			if ok then
+				auraFramework = result
+				if result then auraError = nil end
+			else auraError = tostring(result) end
+		end)
+	end
+	local function updateAura(now)
+		local function standby(reason)
+			restoreAuraRange(); auraState = reason; auraNextAttack = 0
+		end
+		if not localSettings.MegaAura or not localSettings.MegaAura.Enabled then standby("Disabled"); return end
+		local player = players.LocalPlayer
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not root or not humanoid or humanoid.Health <= 0 then standby("Respawning"); return end
+		local data = player:FindFirstChild("Data")
+		local fruit = data and data:FindFirstChild("DevilFruit")
+		-- Possession alone is insufficient: also require the enlarged transformed body.
+		-- If the game's transform representation changes, stay inactive rather than guess.
+		if not fruit or not tostring(fruit.Value):lower():find("buddha", 1, true) or root.Size.Y < 4 then
+			standby("Waiting for Buddha transformation"); return
+		end
+		if not focused then standby("Window unfocused"); return end
+		if inputService:GetFocusedTextBox() then standby("Typing"); return end
+		local tool = character:FindFirstChildOfClass("Tool")
+		if not tool or (tool.ToolTip ~= "Melee" and tool.ToolTip ~= "Sword") then standby("Equip Melee or Sword"); return end
+		-- NPC targeting: when enabled, require an NPC in range before attacking.
+		if localSettings.MegaAura.NPC then
+			local npc = findNearestNPC()
+			if not npc then standby("No NPC target"); return end
+		end
+		local controller = findAuraController()
+		if not controller then
+			standby("Combat controller unavailable"); loadAuraFramework(now); return
+		end
+		if controller ~= auraController then
+			restoreAuraRange(); auraController = controller; auraOriginalRange = controller.hitboxMagnitude
+		end
+		controller.hitboxMagnitude = auraAppliedRange
+		auraState = "Active"
+		if now >= auraNextAttack then
+			auraNextAttack = now + 0.25
+			tool:Activate()
+		end
+	end
+	-- End Mega Aura controller.
+	local flight, flightError
+	local function stopFlight()
+		if not flight then return end
+		local old = flight
+		flight = nil
+		old.velocity:Destroy(); old.orientation:Destroy(); old.attachment:Destroy()
+		if old.root.Parent then old.root.AssemblyLinearVelocity = Vector3.zero end
+		if old.humanoid.Parent then
+			old.humanoid.AutoRotate = old.autoRotate
+			old.humanoid.PlatformStand = old.platformStand
+			if not old.platformStand and old.humanoid.Health > 0 then
+				old.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+	end
+	local function updateFlight()
+		local character = players.LocalPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local camera = workspace.CurrentCamera
+		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not localSettings.Fly.Enabled
+			or not humanoid or humanoid.Health <= 0 or not camera) then stopFlight() end
+		if not localSettings.Fly.Enabled or not root or not humanoid or humanoid.Health <= 0 or not camera then return end
+		if not flight then
+			-- Track every object before setting properties so a failed setup is also cleaned up.
+			flight = {root = root, humanoid = humanoid, autoRotate = humanoid.AutoRotate,
+				platformStand = humanoid.PlatformStand, attachment = Instance.new("Attachment"),
+				velocity = Instance.new("LinearVelocity"), orientation = Instance.new("AlignOrientation")}
+			flight.attachment.Name = "OLOFlyAttachment"; flight.attachment.Parent = root
+			local velocity, orientation = flight.velocity, flight.orientation
+			velocity.Name = "OLOFlyVelocity"; velocity.Attachment0 = flight.attachment
+			velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+			velocity.MaxForce = math.huge; velocity.VectorVelocity = Vector3.zero; velocity.Parent = root
+			orientation.Name = "OLOFlyOrientation"; orientation.Attachment0 = flight.attachment
+			orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+			orientation.MaxTorque = math.huge; orientation.Responsiveness = 25; orientation.Parent = root
+			humanoid.AutoRotate = false; humanoid.PlatformStand = true
+		end
+		local direction = Vector3.zero
+		if focused and not inputService:GetFocusedTextBox() then
+			local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
+			direction = camera.CFrame.LookVector * (down(Enum.KeyCode.W) - down(Enum.KeyCode.S))
+				+ camera.CFrame.RightVector * (down(Enum.KeyCode.D) - down(Enum.KeyCode.A))
+				+ Vector3.yAxis * (down(Enum.KeyCode.Space) - down(Enum.KeyCode.LeftControl))
+		end
+		if direction.Magnitude > 1 then direction = direction.Unit end
+		flight.velocity.VectorVelocity = direction * localSettings.Fly.Speed
+		flight.orientation.CFrame = camera.CFrame.Rotation
+	end
+	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
+		focused = false
+		stopAura()
+		if flight then flight.velocity.VectorVelocity = Vector3.zero end
+	end))
+	table.insert(aimConnections, inputService.WindowFocused:Connect(function() focused = true end))
+	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(function()
+		stopFlight(); stopAura(); auraFramework = nil
+	end))
+	gui.Destroying:Connect(function() stopFlight(); stopAura() end)
+
+	local hud = create("Frame", gui, {Name = "HUD", Visible = false, Active = true,
+		BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromOffset(300, 388),
+		Position = UDim2.fromOffset(0, 12)})
+	local hudHeader = create("TextButton", hud, {Name = "DragHandle", Text = "",
+		Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = accent, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 36), Active = true, AutoButtonColor = false})
+	bindDrag(hudHeader, hud)
+	local fpsLabel = label(hud, "FPS: --", 40, 28, 16, white, false); fpsLabel.Name = "FPS"
+	local pingLabel = label(hud, "Ping: --", 70, 28, 16, white, false); pingLabel.Name = "Ping"
+	local list = create("ScrollingFrame", hud, {Name = "PlayerList", BackgroundTransparency = 1,
+		BorderSizePixel = 0, Position = UDim2.fromOffset(10, 104), Size = UDim2.new(1, -20, 0, 270),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0,
+		ScrollBarImageColor3 = accent})
+	local listLabel = label(list, "", 0, 0, 14, white, false)
+	listLabel.AutomaticSize = Enum.AutomaticSize.Y
+	listLabel.TextYAlignment = Enum.TextYAlignment.Top
+	bindDrag(fpsLabel, hud)
+	bindDrag(pingLabel, hud)
+	bindDrag(listLabel, hud)
+	local hudMoved = false
+	local function layoutHUD()
+		local view = gui.AbsoluteSize
+		hud.Size = UDim2.fromOffset(math.min(300, math.max(1, view.X - 24)), math.min(388, math.max(1, view.Y - 24)))
+		if not hudMoved then hud.Position = UDim2.fromOffset(math.max(0, view.X - hud.AbsoluteSize.X - 12), 12) end
+		clampPosition(hud, hud.Position.X.Offset, hud.Position.Y.Offset)
+	end
+	-- HUD dragging is independent of whether the main window was moved.
+	for _, handle in ipairs({hudHeader, fpsLabel, pingLabel, listLabel}) do
+		handle.Active = true
+		table.insert(dragConnections, handle.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then hudMoved = true end
+		end))
+	end
+	table.insert(aimConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHUD))
+	local function refreshHUD()
+		local state = localSettings.HUD
+		hud.Visible = state.Enabled
+		fpsLabel.Visible = state.FPS; pingLabel.Visible = state.Ping; list.Visible = state.PlayerList
+		local y = 0
+		for _, item in ipairs({fpsLabel, pingLabel}) do
+			if item.Visible then item.Position = UDim2.fromOffset(10, y); y += 30 end
+		end
+		list.Position = UDim2.fromOffset(10, y)
+		list.Size = UDim2.new(1, -20, 1, -y - 12)
+		if not state.Enabled or not state.PlayerList then return end
+		local roster = players:GetPlayers()
+		table.sort(roster, function(a, b) return a.Name:lower() < b.Name:lower() end)
+		local lines = {"Players (" .. tostring(#roster) .. ")"}
+		for _, player in ipairs(roster) do
+			table.insert(lines, player.DisplayName .. " (@" .. player.Name .. ")")
+		end
+		listLabel.Text = table.concat(lines, "\n")
+	end
+	table.insert(aimConnections, players.PlayerAdded:Connect(refreshHUD))
+	table.insert(aimConnections, players.PlayerRemoving:Connect(function(leaving)
+		-- PlayerRemoving fires before GetPlayers drops the departing player.
+		task.defer(function() if aim.alive then refreshHUD() end end)
+	end))
+	local elapsed, frames = 0, 0
+	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+		local ok, reason = pcall(updateFlight)
+		if not ok then
+			localSettings.Fly.Enabled = false; flightError = tostring(reason); stopFlight()
+		end
+		local auraOK, auraReason = pcall(updateAura, os.clock())
+		if not auraOK then
+			localSettings.MegaAura.Enabled = false; auraError = tostring(auraReason)
+			stopAura(); auraState = "Update error"
+		end
+		if not localSettings.HUD.Enabled then elapsed = 0; frames = 0; return end
+		elapsed += dt; frames += 1
+		if elapsed < 0.5 then return end
+		if localSettings.HUD.FPS then fpsLabel.Text = "FPS: " .. tostring(math.floor(frames / elapsed + 0.5)) end
+		if localSettings.HUD.Ping then
+			local measured, value = pcall(function()
+				return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+			end)
+			pingLabel.Text = measured and type(value) == "number" and value == value and value >= 0 and value < math.huge
+				and ("Ping: " .. tostring(math.floor(value + 0.5)) .. " ms") or "Ping: unavailable"
+		end
+		refreshHUD(); elapsed = 0; frames = 0
+	end))
+	layoutHUD()
+	local function localOption(page, title, group, key, y)
+		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
+		local numeric = key == "Speed"
+		local props = {Name = key, BackgroundColor3 = background, BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y)}
+		if not numeric then
+			props.Text = ""; props.Font = Enum.Font.GothamMedium; props.TextSize = 14; props.TextColor3 = white
+		end
+		local button = create(numeric and "Frame" or "TextButton", page, props)
+		finish(button, 6)
+		local caption = label(button, title, 0, 38, 14, white, false)
+		caption.Position = UDim2.fromOffset(10, 0); caption.Size = UDim2.new(numeric and 0.5 or 0.65, -10, 0, 38)
+		local value = numeric and create("TextBox", button, {Name = "Value", Text = "60", TextSize = 14,
+			Font = Enum.Font.GothamBold, TextColor3 = accent, BackgroundTransparency = 1,
+			ClearTextOnFocus = false, TextEditable = true, Active = true, Selectable = true, ZIndex = 2})
+			or label(button, "", 0, 38, 14, accent, true)
+		value.Position = UDim2.fromScale(numeric and 0.5 or 0.65, 0)
+		value.Size = UDim2.new(numeric and 0.5 or 0.35, numeric and -90 or -10, 0, 38)
+		value.TextXAlignment = Enum.TextXAlignment.Right
+		local editing = false
+		local function sync()
+			if numeric and (editing or value:IsFocused()) then return end
+			local current = localSettings[group][key]
+			value.Text = type(current) == "boolean" and (current and "ON" or "OFF") or tostring(current)
+		end
+		table.insert(visualControls, sync); sync()
+		if numeric then
+			value.Focused:Connect(function() editing = true end)
+			value.FocusLost:Connect(function()
+				local number = tonumber(value.Text)
+				if number and number == number and math.abs(number) < math.huge then
+					localSettings.Fly.Speed = math.clamp(math.floor(number + 0.5), 1, 300)
+				end
+				editing = false
+				-- Commit even if IsFocused still reports true during the FocusLost callback.
+				value.Text = tostring(localSettings.Fly.Speed)
+			end)
+			for index, delta in ipairs({-10, 10}) do
+				local step = create("TextButton", button, {Name = delta < 0 and "Decrease" or "Increase",
+					Text = delta < 0 and "−" or "+", TextSize = 20, Font = Enum.Font.GothamBold,
+					TextColor3 = accent, BackgroundTransparency = 1, ZIndex = 2,
+					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
+				step.Activated:Connect(function()
+					localSettings.Fly.Speed = math.clamp(localSettings.Fly.Speed + delta, 1, 300)
+					value.Text = tostring(localSettings.Fly.Speed)
+				end)
+			end
+		else
+			button.Activated:Connect(function()
+				localSettings[group][key] = not localSettings[group][key]
+				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
+				if group == "MegaAura" then
+					auraError = nil
+					if not localSettings.MegaAura.Enabled then stopAura(); auraState = "Disabled" end
+				end
+				if group == "HUD" then refreshHUD() end
+				sync()
+			end)
+		end
+		return button
+	end
+	local function featureSection(page, name, order)
+		return create("Frame", page, {Name = name, BackgroundTransparency = 1,
+			LayoutOrder = order, Size = UDim2.new(1, -6, 0, 0)})
+	end
+	local function featureStack(page)
+		page.AutomaticSize = Enum.AutomaticSize.Y; page.Size = UDim2.new(1, -6, 0, 0)
+		create("UIListLayout", page, {Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder})
+	end
+
+	-- Account-scoped configuration. A session copy remains available without filesystem APIs.
+	local localPlayer = game:GetService("Players").LocalPlayer
+	local httpService = game:GetService("HttpService")
+	local configPath = "OLO-config-" .. tostring(localPlayer.UserId) .. ".json"
+	local configBusy = false
+	local function positionOf(target)
+		return {x = target.Position.X.Offset, y = target.Position.Y.Offset}
+	end
+	local function validPosition(value)
+		return type(value) == "table" and type(value.x) == "number" and type(value.y) == "number"
+			and value.x == value.x and value.y == value.y and math.abs(value.x) < 100000 and math.abs(value.y) < 100000
+	end
+	local function validLocalSettings(value)
+		if type(value) ~= "table" or type(value.Fly) ~= "table" or type(value.HUD) ~= "table" then return false end
+		if type(value.Fly.Enabled) ~= "boolean" or type(value.Fly.Speed) ~= "number"
+			or value.Fly.Speed ~= value.Fly.Speed or value.Fly.Speed < 1 or value.Fly.Speed > 300 then return false end
+		if value.MegaAura ~= nil and (type(value.MegaAura) ~= "table" or type(value.MegaAura.Enabled) ~= "boolean"
+			or type(value.MegaAura.NPC) ~= "boolean") then return false end
+		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
+			if type(value.HUD[key]) ~= "boolean" then return false end
+		end
+		return true
+	end
+	local function configAction(save)
+		if configBusy then return false, "Busy. Please wait." end
+		configBusy = true
+		local ok, message = pcall(function()
+			local writer = env.writefile or writefile
+			local reader = env.readfile or readfile
+			env.__OLOConfigs = env.__OLOConfigs or {}
+			if save then
+				if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
+				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(), language = language,
+					window = positionOf(panel), icon = positionOf(launcher), hud = positionOf(hud), features = localSettings}
+				local encoded = httpService:JSONEncode(data)
+				if type(writer) == "function" then writer(configPath, encoded) end
+				env.__OLOConfigs[configPath] = encoded
+				return type(writer) == "function" and "Configuration saved to file." or "Saved for this session (filesystem unavailable)."
+			end
+			local encoded
+			if type(reader) == "function" then
+				local readOK, result = pcall(reader, configPath)
+				if readOK then encoded = result end
+			end
+			encoded = encoded or env.__OLOConfigs[configPath]
+			if not encoded then error("No saved configuration. Save one first.") end
+			local data = httpService:JSONDecode(encoded)
+			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
+				or not validPosition(data.window) or not validPosition(data.icon)
+				or (data.language ~= nil and data.language ~= "en" and data.language ~= "ja")
+				or (data.hud ~= nil and not validPosition(data.hud))
+				or (data.features ~= nil and not validLocalSettings(data.features)) then
+				error("Invalid configuration format or account mismatch.")
+			end
+			if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
+			local applied, reason = combat.ImportConfig(data.runtime)
+			if not applied then error("Cannot load configuration: " .. tostring(reason)) end
+			local state = combat.GetStatus()
+			aim.enabled, aim.prediction = state.Enabled, state.Prediction
+			if data.features then
+				stopFlight(); stopAura(); localSettings = data.features; flightError = nil; auraError = nil
+				localSettings.MegaAura = localSettings.MegaAura or {Enabled = false, NPC = false}
+			end
+			panelMoved = true
+			clampPosition(panel, data.window.x, data.window.y)
+			clampPosition(launcher, data.icon.x, data.icon.y)
+			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
+			if data.language then language = data.language end
+			refreshLanguage()
+			refreshHUD()
+			for _, sync in ipairs(visualControls) do sync() end
+			return "Configuration loaded."
+		end)
+		configBusy = false
+		return ok, tostring(message)
+	end
+
+	local function buildHome(page)
+		label(page, "Welcome, " .. localPlayer.DisplayName, 4, 36, 24, white, true)
+		label(page, "@" .. localPlayer.Name, 44, 28, 17, accent, false)
+		label(page, "User ID: " .. tostring(localPlayer.UserId), 80, 28, 16, muted, false)
+		label(page, "Account age: " .. tostring(localPlayer.AccountAge) .. " days", 112, 28, 16, muted, false)
+		label(page, "Membership: " .. (localPlayer.MembershipType == Enum.MembershipType.Premium and "Premium" or "Standard"), 144, 28, 16, muted, false)
+		local portrait = create("ImageLabel", page, {Name = "AvatarPreview", Image = "",
+			Position = UDim2.fromOffset(0, 188), Size = UDim2.fromOffset(240, 240),
+			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit})
+		finish(portrait, 12)
+		local status = label(page, "Loading headshot...", 440, 48, 14, muted, false)
+		status.Name = "AvatarStatus"
+		local alive = true
+		gui.Destroying:Connect(function() alive = false end)
+		task.spawn(function()
+			for attempt = 1, 3 do
+				local ok, image, ready = pcall(function()
+					return players:GetUserThumbnailAsync(localPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+				end)
+				if not alive then return end
+				if ok and ready and type(image) == "string" and image ~= "" then
+					portrait.Image = image; status.Text = ""; status.Visible = false; return
+				end
+				if attempt < 3 then task.wait(1); if not alive then return end end
+			end
+			status.Text = "Headshot unavailable. Reopen OLO to retry."
+		end)
+	end
+
+	local pages = {
+		{name = "Home", title = "Home", height = 500, build = buildHome},
+		{name = "Visuals", title = "Visual", build = function(page)
+			featureStack(page)
+			local esp = featureSection(page, "ESPSection", 1)
+			label(esp, "Player ESP", 4, 28, 20, white, true)
+			visualStatus = label(esp, "Player ESP: OFF. Enable to start.", 36, 48, 14, muted, false)
+			visualOption(esp, "Player ESP", "Enabled", 96, nil, false)
+			local details = featureOptions(esp, esp:FindFirstChild("Enabled"), 142, 700, "Player ESP")
+			local options = {
+				{"Box Style", "Box", "Corner", {"Corner", "2D", "Off"}},
+				{"Chams Highlights", "Highlights", false}, {"Health Bar", "HealthBar", true},
+				{"Skeleton", "Skeleton", false}, {"Tracers", "Tracers", false},
+				{"Offscreen Arrows", "Arrows", true}, {"Hide Allies / Team", "TeamCheck", false},
+				{"Max Distance", "MaxDistance", 12000}, {"Name & Level", "NameLevel", true},
+				{"Health Text", "HealthText", true}, {"Distance (m)", "Distance", true},
+				{"Bounty / Safe / Ken", "BountyStatus", true}, {"Fruit / Tool", "WeaponFruit", true},
+				{"Show SafeZone", "ShowSafeZone", true},
+			}
+			for i, option in ipairs(options) do
+				visualOption(details, option[1], option[2], (i - 1) * 46, option[4], option[3])
+			end
+			label(details, "Click to change. Max Distance: 250 to 20000, in steps of 250.", 644, 48, 14, muted, false)
+			local section = featureSection(page, "HUDSection", 2)
+			local enabled = localOption(section, "HUD", "HUD", "Enabled", 0)
+			local hudOptions = featureOptions(section, enabled, 46, 138, "HUD")
+			localOption(hudOptions, "FPS Counter", "HUD", "FPS", 0)
+			localOption(hudOptions, "Ping", "HUD", "Ping", 46)
+			localOption(hudOptions, "Player List", "HUD", "PlayerList", 92)
+		end},
+		{name = "Combat", title = "Combat", build = function(page)
+			featureStack(page)
+			local section = featureSection(page, "AimSection", 1)
+			label(section, "Combat", 0, 28, 20, white, true)
+			local function toggle(parent, title, key, y)
+				local button = create("TextButton", parent, {
+					Name = key, Text = "", TextSize = 14,
+					Font = Enum.Font.GothamMedium, TextColor3 = muted,
+					BackgroundColor3 = background, BorderSizePixel = 0,
+					Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+				})
+				finish(button, 6)
+				table.insert(aimConnections, runService.RenderStepped:Connect(function()
+					button.Text = title .. (aim[key] and ": ON" or ": OFF")
+					button.TextColor3 = aim[key] and accent or muted
+				end))
+				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
+				return button
+			end
+			local enabled = toggle(section, "Silent Aim", "enabled", 40)
+			local details = featureOptions(section, enabled, 86, 280, "Silent Aim")
+			toggle(details, "3D Prediction", "prediction", 0)
+			local settings = create("TextButton", details, {
+				Name = "CombatSettings", Text = "Combat Settings", TextSize = 16,
+				Font = Enum.Font.GothamMedium, TextColor3 = white,
+				BackgroundColor3 = background, BorderSizePixel = 0,
+				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 46),
+			})
+			finish(settings, 6)
+			settings.Activated:Connect(function()
+				if ensureRuntime() then combat.ShowSettings() end
+			end)
+			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
+			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
+			local fly = featureSection(page, "FlySection", 2)
+			local flyButton = localOption(fly, "Fly", "Fly", "Enabled", 0)
+			local flyOptions = featureOptions(fly, flyButton, 46, 148, "Fly")
+			localOption(flyOptions, "Speed (studs/s)", "Fly", "Speed", 0)
+			label(flyOptions, "WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s.", 46, 60, 14, muted, false)
+			local status = label(flyOptions, "", 110, 32, 14, muted, false)
+			table.insert(visualControls, function()
+				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
+			end)
+			local aura = featureSection(page, "MegaAuraSection", 3)
+			local auraButton = localOption(aura, "Mega Aura", "MegaAura", "Enabled", 0)
+			local auraOptions = featureOptions(aura, auraButton, 46, 180, "Mega Aura")
+			label(auraOptions, "Buddha transformation only. Equip Melee or Sword. Attack range: 1000 studs (client request; server limits still apply).", 0, 76, 14, muted, false)
+			localOption(auraOptions, "Target NPCs", "MegaAura", "NPC", 76)
+			local auraStatus = label(auraOptions, "", 118, 56, 14, muted, false)
+			auraStatus.Name = "MegaAuraStatus"
+			table.insert(visualControls, function()
+				auraStatus.Text = "Mega Aura: " .. auraState .. (auraError and ("\nLast error: " .. auraError) or "")
+			end)
+		end},
+		{name = "Settings", title = "Settings", height = 340, build = function(page)
+			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
+			local languageButton = create("TextButton", page, {Name = "Language", Text = "Language: English",
+				Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 32),
+				TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium,
+				BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+			finish(languageButton, 6)
+			languageButton.Activated:Connect(function()
+				language = language == "en" and "ja" or "en"
+				refreshLanguage()
+			end)
+			label(page, "Save all feature options and positions, including Fly and HUD. Loading restores the saved ON/OFF states.", 88, 64, 16, muted, false)
+			local status = label(page, "File: " .. configPath, 224, 80, 14, muted, false)
+			status.Name = "ConfigStatus"
+			for index, spec in ipairs({{"SaveConfig", "Save Config", true}, {"LoadConfig", "Load Config", false}}) do
+				local button = create("TextButton", page, {
+					Name = spec[1], Text = spec[2], TextSize = 17, Font = Enum.Font.GothamMedium,
+					TextColor3 = spec[3] and accent or white, BackgroundColor3 = background,
+					BorderSizePixel = 0, Size = UDim2.new(0.5, -6, 0, 48),
+					Position = UDim2.new((index - 1) * 0.5, (index - 1) * 6, 0, 164),
+				})
+				finish(button, 8)
+				button.Activated:Connect(function()
+					local ok, message = configAction(spec[3])
+					status.Text = message .. "\nFile: " .. configPath
+					status.TextColor3 = ok and accent or Color3.fromHex("FF9D9D")
+				end)
+			end
+		end},
+	}
+	local tabs = {}
+	local function selectTab(index)
+		for i, tab in ipairs(tabs) do
+			local active = i == index
+			tab.page.Visible = active
+			tab.button.TextColor3 = active and accent or muted
+			tab.bar.Visible = active
+		end
+		body.CanvasPosition = Vector2.zero
+	end
+	for i, spec in ipairs(pages) do
+		local button = create("TextButton", nav, {
+			Name = spec.name, Text = spec.title, Font = Enum.Font.GothamMedium, TextSize = 18,
+			Size = UDim2.new(1 / #pages, 0, 1, -1),
+			Position = UDim2.fromScale((i - 1) / #pages, 0),
+			BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = false,
+		})
+		local bar = create("Frame", button, {
+			Name = "Underline", BackgroundColor3 = accent, BorderSizePixel = 0,
+			Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 2),
+		})
+		local page = create("Frame", body, {
+			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, spec.height or 114),
+		})
+		spec.build(page)
+		tabs[i] = {button = button, bar = bar, page = page}
+		button.Activated:Connect(function() selectTab(i) end)
+	end
+	selectTab(1)
+	-- Dynamic status strings use the same reversible localization as static labels.
+	table.insert(aimConnections, runService.RenderStepped:Connect(refreshLanguage))
+	gui.Destroying:Connect(function()
+		for _, connection in ipairs(textConnections) do connection:Disconnect() end
+		table.clear(textConnections); table.clear(textRecords)
+	end)
+	launcher.Activated:Connect(function()
+		if suppressLauncher then return end
+		panel.Visible = not panel.Visible
+		outline.Color = panel.Visible and accent or line
+	end)
+	gui.Parent = playerGui
+	layout()
+end
+
+local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+mount(playerGui, ICON_ID)
