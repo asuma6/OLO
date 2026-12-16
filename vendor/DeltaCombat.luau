@@ -4535,6 +4535,9 @@ return {
         Config.Silent.Prediction = value
         refreshMenuUI()
     end,
+    GetUI = function()
+        return ScreenGui
+    end,
     ShowSettings = function()
         ScreenGui.Enabled = true
         setMenuVisible(true)
