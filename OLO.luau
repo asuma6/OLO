@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.4"
+local VERSION = "v0.0.5"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -151,7 +151,7 @@ local function mount(playerGui, iconId)
 					})
 					create("BoxHandleAdornment", proxy, {
 						Name = "Bounds", Adornee = proxy, Color3 = accent,
-						AlwaysOnTop = true, ZIndex = 1, Transparency = 0.75,
+						AlwaysOnTop = true, ZIndex = 1, Transparency = 0.45,
 					})
 					overlays.box[model] = proxy
 				end
@@ -177,10 +177,10 @@ local function mount(playerGui, iconId)
 				tag.Adornee = target.head
 				local camera = workspace.CurrentCamera
 				if camera then
-					-- Perspective follows camera depth and field of view, not player distance.
+					-- Grow labels with camera distance; keep readable minimum and maximum sizes.
 					local depth = -camera.CFrame:PointToObjectSpace(target.head.Position).Z
-					local scale = math.clamp(50 / math.max(depth, 1)
-						* math.tan(math.rad(35)) / math.tan(math.rad(camera.FieldOfView / 2)), 0.35, 1.5)
+					local cameraDistance = (target.head.Position - camera.CFrame.Position).Magnitude
+					local scale = math.clamp(cameraDistance / 50, 0.35, 1.5)
 					tag.Enabled = depth > 0
 					tag.Size = UDim2.fromOffset(240 * scale, 72 * scale)
 					tag.Label.Size = UDim2.fromScale(1, 1)
