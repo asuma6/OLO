@@ -289,6 +289,90 @@ return true
 `);
 });
 
+async function checkAura(name, assertions) {
+  await checkLuau(name, `
+local enabled,typing,attacks=true,nil,0
+local tool={ToolTip='Melee',Activate=function() attacks+=1 end}
+local root={Size={Y=2}}
+local humanoid={Health=100}
+local fruit={Value='Human-Human: Buddha'}
+local controller={hitboxMagnitude=60}
+local framework={activeController=controller}
+local module={IsA=function(_,class) return class=='ModuleScript' end}
+local scripts={FindFirstChild=function(_,name) if name=='CombatFramework' then return module end end}
+local character={FindFirstChild=function(_,name) if name=='HumanoidRootPart' then return root end end,
+ FindFirstChildOfClass=function(_,class) if class=='Humanoid' then return humanoid elseif class=='Tool' then return tool end end}
+local data={FindFirstChild=function(_,name) if name=='DevilFruit' then return fruit end end}
+local player={Character=character,FindFirstChild=function(_,name)
+ if name=='Data' then return data elseif name=='PlayerScripts' then return scripts end
+end}
+local players={LocalPlayer=player}
+local localSettings={MegaAura={Enabled=false}}
+local focused=true
+local aim={alive=true}
+local inputService={GetFocusedTextBox=function() return typing end}
+local pending={}
+local task={spawn=function(fn) table.insert(pending,fn) end}
+local env={}
+local require=function() return framework end
+${between(main, '\t-- Mega Aura uses the equipped melee tool', '\t-- End Mega Aura controller.')}
+local function tick(now) updateAura(now) end
+${assertions}
+return true
+`);
+}
+
+test('Mega Aura requires Buddha transformation and melee equipment before extending range or attacking', async () => {
+ await checkAura('aura-gates', `
+tick(0); assert(attacks==0 and controller.hitboxMagnitude==60 and auraState=='Disabled')
+localSettings.MegaAura.Enabled=true
+tick(1); assert(auraState=='Waiting for Buddha transformation' and #pending==0)
+root.Size.Y=7.6; fruit.Value='Flame'
+tick(2); assert(attacks==0 and #pending==0)
+fruit.Value='Human-Human: Buddha'; tool.ToolTip='Blox Fruit'
+tick(3); assert(auraState=='Equip Melee or Sword' and #pending==0)
+tool.ToolTip='Melee'; tick(4); assert(#pending==1 and attacks==0)
+pending[1](); tick(4.1)
+assert(auraState=='Active' and attacks==1 and controller.hitboxMagnitude==1000)
+tick(4.2); assert(attacks==1)
+tick(4.4); assert(attacks==2)
+root.Size.Y=2; tick(5)
+assert(attacks==2 and controller.hitboxMagnitude==60 and auraState=='Waiting for Buddha transformation')
+root.Size.Y=7.6; tool.ToolTip='Sword'; tick(6)
+assert(attacks==3 and controller.hitboxMagnitude==1000)
+fruit.Value='Ice'; tick(7); assert(controller.hitboxMagnitude==60 and attacks==3)
+`);
+});
+
+test('Mega Aura restores range on typing, focus loss, death, controller replacement and unload', async () => {
+ await checkAura('aura-cleanup', `
+localSettings.MegaAura.Enabled=true; root.Size.Y=7.6
+tick(0); pending[1](); tick(0.1)
+typing={}; tick(1); assert(controller.hitboxMagnitude==60 and attacks==1)
+typing=nil; tick(2); focused=false; tick(3); assert(controller.hitboxMagnitude==60)
+focused=true; tick(4); humanoid.Health=0; tick(5); assert(controller.hitboxMagnitude==60)
+humanoid.Health=100; tick(6)
+local previous=controller; controller={hitboxMagnitude=35}; framework.activeController=controller
+tick(7); assert(previous.hitboxMagnitude==60 and controller.hitboxMagnitude==1000)
+localSettings.MegaAura.Enabled=false; tick(8); assert(controller.hitboxMagnitude==35)
+localSettings.MegaAura.Enabled=true; tick(9); stopAura(); assert(controller.hitboxMagnitude==35)
+tick(10); controller.hitboxMagnitude=80; stopAura(); assert(controller.hitboxMagnitude==80)
+`);
+});
+
+test('Mega Aura leaves unsupported combat intact and ignores stale asynchronous loads', async () => {
+ await checkAura('aura-unavailable', `
+localSettings.MegaAura.Enabled=true; root.Size.Y=7.6
+module=nil; tick(0); assert(attacks==0 and auraState=='Combat controller unavailable')
+module={IsA=function() return true end}; framework={}; tick(2); pending[1](); tick(2.1)
+assert(attacks==0 and controller.hitboxMagnitude==60)
+framework={activeController=controller}; tick(4); stopAura(); pending[2](); tick(4.1)
+assert(attacks==0 and controller.hitboxMagnitude==60)
+tick(6); pending[3](); tick(6.1); assert(attacks==1)
+player.Character=nil; tick(7); assert(controller.hitboxMagnitude==60 and auraState=='Respawning')
+`);
+});
+
 for (const first of ['ESP', 'Combat']) {
   test(`mounted OLO UI: ${first} first, one shared runtime, all Visuals controls and cleanup`, async () => {
     await checkLuau(`mounted-${first}`, `
@@ -428,6 +512,15 @@ pendingTasks[1]()
 assert(home:FindFirstChild('AvatarPreview').Image=='rbxthumb://test-headshot')
 assert(home:FindFirstChild('AvatarStatus').Text=='' and not home:FindFirstChild('AvatarStatus').Visible)
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
+local auraSection=body:FindFirstChild('Combat'):FindFirstChild('MegaAuraSection')
+local auraButton=auraSection:FindFirstChild('Enabled')
+local auraOptions=auraSection:FindFirstChild('FeatureOptions')
+assert(not auraOptions.Visible and auraButton:FindFirstChild('OptionsArrow').Text=='▶')
+auraButton.MouseButton2Click:Fire(); assert(auraOptions.Visible)
+auraButton.Activated:Fire(); render:Fire(1/60); render:Fire(1/60)
+assert(auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Respawning' and requests==0)
+auraButton.Activated:Fire(); render:Fire(1/60)
+assert(auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Disabled')
 local flySection=body:FindFirstChild('Combat'):FindFirstChild('FlySection')
 local flyButton=flySection:FindFirstChild('Enabled')
 local flyOptions=flySection:FindFirstChild('FeatureOptions')
@@ -659,6 +752,20 @@ encodedValues[tonumber(currentText)].features.Fly.Speed=0/0
 Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 encodedValues[tonumber(currentText)].features.Fly.Speed=120
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
+-- Mega Aura persists and rejects non-boolean state before applying any settings.
+auraButton.Activated:Fire(); saveConfig.Activated:Fire()
+local auraText=shared.__OLOConfigs['OLO-config-12345.json']
+assert(encodedValues[tonumber(auraText)].features.MegaAura.Enabled)
+auraButton.Activated:Fire(); loadConfig.Activated:Fire(); render:Fire(1/60); render:Fire(1/60)
+assert(auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Waiting for Buddha transformation')
+encodedValues[tonumber(auraText)].features.MegaAura.Enabled='true'; Config.ESP.MaxDistance=500
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+-- Existing configurations without Mega Aura load it disabled.
+encodedValues[tonumber(auraText)].features.MegaAura=nil
+loadConfig.Activated:Fire(); render:Fire(1/60); render:Fire(1/60)
+assert(Config.ESP.MaxDistance==3250 and auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Disabled')
+currentText=auraText
 -- Old schema-1 files without Fly/HUD fields remain loadable.
 encodedValues[tonumber(currentText)].features=nil; encodedValues[tonumber(currentText)].hud=nil; encodedValues[tonumber(currentText)].language=nil
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)

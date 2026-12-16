@@ -1,4 +1,14 @@
-# OLO v0.0.16
+# OLO v0.0.17
+
+## Mega Aura（大仏変身時の自動通常攻撃）
+
+Combatに初期OFFのMega Auraを追加しました。右クリックで条件と状態・エラーを確認できます。格闘（Melee）または剣（Sword）を装備すると0.25秒間隔でTool:Activate()を呼び、対応するCombatFrameworkのactiveController.hitboxMagnitudeに1000 studsを設定します。Silent AimとESPは有効化しません。ON/OFFはConfigに保存し、項目のない旧ConfigではOFFにします。
+
+変身判定はData.DevilFruitにBuddhaが含まれ、HumanoidRootPartの高さが4 studs以上であることの組み合わせです。これは拡大した身体による判定で、現在のゲームの変身フラグを実機取得したものではありません。通常サイズ・他の果実・死亡・武器未装備・文字入力中・フォーカス喪失中は攻撃と範囲拡張を止めます。OFF・変身解除・死亡・キャラクター削除・GUI終了・コントローラー交換時には元の範囲へ戻します。他のスクリプトが後から範囲を書き換えた場合はその値を上書きして復元しません。
+
+対応条件は既存CombatFrameworkがactiveController.hitboxMagnitudeを公開していることです。requireの戻り値が関数の場合は実行環境のgetupvaluesも必要です。未対応・未読込時は「Combat controller unavailable」を表示し、2秒ごとに再確認します。外部コードの追加取得や通信引数の改変、キャラクターの強制拡大は行いません。1000 studsはクライアント側の要求値であり、実際の命中距離やサーバー側の制限を解除する保証はありません。現在のゲームでの変身判定・コントローラー互換性・命中は実機未検証です。
+
+検証: `node --test tests/combat.test.mjs`。変身条件と装備条件の組み合わせ、攻撃間隔、範囲の復元、未対応時の待機と遅延読込、GUIの開閉、設定保存互換を模擬環境で確認します。
 
 ## HUDの文字表示・日英切替・Fly速度入力の修正
 

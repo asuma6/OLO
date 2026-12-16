@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.16"
+local VERSION = "v0.0.17"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -18,6 +18,10 @@ local function mount(playerGui, iconId)
 	local translations = {
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定",
 		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
+		["Mega Aura"]="Mega Aura", ["Waiting for Buddha transformation"]="大仏変身待ち",
+		["Equip Melee or Sword"]="格闘または剣を装備してください", ["Combat controller unavailable"]="戦闘コントローラー未対応・待機中",
+		["Active"]="動作中",
+		["Buddha transformation only. Equip Melee or Sword. Attack range: 1000 studs (client request; server limits still apply)."]="大仏変身中のみ。格闘または剣を装備。要求範囲: 1000 studs（サーバー側の制限が優先されます）。",
 		["Box Style"]="枠の種類", Corner="四隅", Off="非表示",
 		["Chams Highlights"]="ハイライト", ["Health Bar"]="体力バー", Skeleton="骨格",
 		Tracers="トレーサー", ["Offscreen Arrows"]="画面外の矢印", ["Hide Allies / Team"]="味方を非表示",
@@ -111,7 +115,7 @@ local function mount(playerGui, iconId)
 		local key, value = text:match("^(.-): (.*)$")
 		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
 			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
-			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測",
+			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Mega Aura"]="Mega Aura",
 			File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
 		if key and fields[key] then
 			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
@@ -466,9 +470,101 @@ local function mount(playerGui, iconId)
 	-- Local movement and HUD do not load or enable the combat runtime.
 	local players = game:GetService("Players")
 	local localSettings = {Fly = {Enabled = false, Speed = 60},
+		MegaAura = {Enabled = false},
 		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true}}
-	local flight, flightError
+
 	local focused = true
+	-- Mega Aura uses the equipped melee tool and the game's existing combat controller.
+	-- No target parts, character sizes or remote arguments are changed.
+	local auraState = "Disabled"
+	local auraError
+	local auraController, auraOriginalRange
+	local auraAppliedRange = 1000
+	local auraNextAttack, auraNextLookup = 0, 0
+	local auraFramework, auraLoading
+	local auraGeneration = 0
+	local function restoreAuraRange()
+		if auraController and auraController.hitboxMagnitude == auraAppliedRange then
+			auraController.hitboxMagnitude = auraOriginalRange
+		end
+		auraController, auraOriginalRange = nil, nil
+	end
+	local function stopAura()
+		auraGeneration += 1
+		auraLoading = false
+		restoreAuraRange()
+		auraNextAttack = 0
+	end
+	local function findAuraController()
+		if not auraFramework then return nil end
+		local controller = auraFramework.activeController
+		if type(controller) == "table" and type(controller.hitboxMagnitude) == "number" then return controller end
+		return nil
+	end
+	local function loadAuraFramework(now)
+		if auraLoading or now < auraNextLookup then return end
+		auraNextLookup = now + 2
+		local scripts = players.LocalPlayer:FindFirstChild("PlayerScripts")
+		local module = scripts and scripts:FindFirstChild("CombatFramework")
+		if not module or not module:IsA("ModuleScript") then return end
+		auraLoading = true
+		local generation = auraGeneration
+		task.spawn(function()
+			local ok, result = pcall(function()
+				local loaded = require(module)
+				if type(loaded) == "table" and loaded.activeController then return loaded end
+				local inspect = env.getupvalues or (debug and debug.getupvalues)
+				if type(loaded) == "function" and type(inspect) == "function" then
+					for _, value in pairs(inspect(loaded)) do
+						if type(value) == "table" and value.activeController then return value end
+					end
+				end
+			end)
+			if generation ~= auraGeneration or not aim.alive then return end
+			auraLoading = false
+			if ok then
+				auraFramework = result
+				if result then auraError = nil end
+			else auraError = tostring(result) end
+		end)
+	end
+	local function updateAura(now)
+		local function standby(reason)
+			restoreAuraRange(); auraState = reason; auraNextAttack = 0
+		end
+		if not localSettings.MegaAura or not localSettings.MegaAura.Enabled then standby("Disabled"); return end
+		local player = players.LocalPlayer
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not root or not humanoid or humanoid.Health <= 0 then standby("Respawning"); return end
+		local data = player:FindFirstChild("Data")
+		local fruit = data and data:FindFirstChild("DevilFruit")
+		-- Possession alone is insufficient: also require the enlarged transformed body.
+		-- If the game's transform representation changes, stay inactive rather than guess.
+		if not fruit or not tostring(fruit.Value):lower():find("buddha", 1, true) or root.Size.Y < 4 then
+			standby("Waiting for Buddha transformation"); return
+		end
+		if not focused then standby("Window unfocused"); return end
+		if inputService:GetFocusedTextBox() then standby("Typing"); return end
+		local tool = character:FindFirstChildOfClass("Tool")
+		if not tool or (tool.ToolTip ~= "Melee" and tool.ToolTip ~= "Sword") then standby("Equip Melee or Sword"); return end
+		local controller = findAuraController()
+		if not controller then
+			standby("Combat controller unavailable"); loadAuraFramework(now); return
+		end
+		if controller ~= auraController then
+			restoreAuraRange(); auraController = controller; auraOriginalRange = controller.hitboxMagnitude
+		end
+		controller.hitboxMagnitude = auraAppliedRange
+		auraState = "Active"
+		if now >= auraNextAttack then
+			auraNextAttack = now + 0.25
+			tool:Activate()
+		end
+	end
+	-- End Mega Aura controller.
+	local flight, flightError
 	local function stopFlight()
 		if not flight then return end
 		local old = flight
@@ -519,11 +615,14 @@ local function mount(playerGui, iconId)
 	end
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
 		focused = false
+		stopAura()
 		if flight then flight.velocity.VectorVelocity = Vector3.zero end
 	end))
 	table.insert(aimConnections, inputService.WindowFocused:Connect(function() focused = true end))
-	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(stopFlight))
-	gui.Destroying:Connect(stopFlight)
+	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(function()
+		stopFlight(); stopAura(); auraFramework = nil
+	end))
+	gui.Destroying:Connect(function() stopFlight(); stopAura() end)
 
 	local hud = create("Frame", gui, {Name = "HUD", Visible = false, Active = true,
 		BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromOffset(300, 388),
@@ -588,6 +687,11 @@ local function mount(playerGui, iconId)
 		local ok, reason = pcall(updateFlight)
 		if not ok then
 			localSettings.Fly.Enabled = false; flightError = tostring(reason); stopFlight()
+		end
+		local auraOK, auraReason = pcall(updateAura, os.clock())
+		if not auraOK then
+			localSettings.MegaAura.Enabled = false; auraError = tostring(auraReason)
+			stopAura(); auraState = "Update error"
 		end
 		if not localSettings.HUD.Enabled then elapsed = 0; frames = 0; return end
 		elapsed += dt; frames += 1
@@ -654,6 +758,10 @@ local function mount(playerGui, iconId)
 			button.Activated:Connect(function()
 				localSettings[group][key] = not localSettings[group][key]
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
+				if group == "MegaAura" then
+					auraError = nil
+					if not localSettings.MegaAura.Enabled then stopAura(); auraState = "Disabled" end
+				end
 				if group == "HUD" then refreshHUD() end
 				sync()
 			end)
@@ -685,6 +793,7 @@ local function mount(playerGui, iconId)
 		if type(value) ~= "table" or type(value.Fly) ~= "table" or type(value.HUD) ~= "table" then return false end
 		if type(value.Fly.Enabled) ~= "boolean" or type(value.Fly.Speed) ~= "number"
 			or value.Fly.Speed ~= value.Fly.Speed or value.Fly.Speed < 1 or value.Fly.Speed > 300 then return false end
+		if value.MegaAura ~= nil and (type(value.MegaAura) ~= "table" or type(value.MegaAura.Enabled) ~= "boolean") then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
 		end
@@ -727,7 +836,8 @@ local function mount(playerGui, iconId)
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
-				stopFlight(); localSettings = data.features; flightError = nil
+				stopFlight(); stopAura(); localSettings = data.features; flightError = nil; auraError = nil
+				localSettings.MegaAura = localSettings.MegaAura or {Enabled = false}
 			end
 			panelMoved = true
 			clampPosition(panel, data.window.x, data.window.y)
@@ -844,6 +954,15 @@ local function mount(playerGui, iconId)
 			local status = label(flyOptions, "", 110, 32, 14, muted, false)
 			table.insert(visualControls, function()
 				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
+			end)
+			local aura = featureSection(page, "MegaAuraSection", 3)
+			local auraButton = localOption(aura, "Mega Aura", "MegaAura", "Enabled", 0)
+			local auraOptions = featureOptions(aura, auraButton, 46, 140, "Mega Aura")
+			label(auraOptions, "Buddha transformation only. Equip Melee or Sword. Attack range: 1000 studs (client request; server limits still apply).", 0, 76, 14, muted, false)
+			local auraStatus = label(auraOptions, "", 80, 56, 14, muted, false)
+			auraStatus.Name = "MegaAuraStatus"
+			table.insert(visualControls, function()
+				auraStatus.Text = "Mega Aura: " .. auraState .. (auraError and ("\nLast error: " .. auraError) or "")
 			end)
 		end},
 		{name = "Settings", title = "Settings", height = 340, build = function(page)
