@@ -1,4 +1,4 @@
-local VERSION = "v0.0.2"
+local VERSION = "v0.0.3"
 
 local function mount(playerGui, iconId)
 	if playerGui:FindFirstChild("OLO") then
@@ -90,9 +90,9 @@ local function mount(playerGui, iconId)
 	})
 
 	local runService = game:GetService("RunService")
+	local players = game:GetService("Players")
 	local collection = game:GetService("CollectionService")
-	local testMode = runService:IsStudio()
-	local enabled = {box = false, name = false}
+	local enabled = {box = false, name = false, health = false, distance = false}
 	local overlays = {box = {}, name = {}}
 	local frameConnection
 
@@ -105,14 +105,29 @@ local function mount(playerGui, iconId)
 
 	local function updateOverlays()
 		local targets = {}
-		for _, model in ipairs(collection:GetTagged("OLOTestCharacter")) do
+		local function addTarget(model, player)
+			if not model or model == players.LocalPlayer.Character then
+				return
+			end
 			local humanoid = model:IsA("Model") and model:FindFirstChildOfClass("Humanoid")
-			local head = humanoid and model:FindFirstChild("Head")
-			if head and head:IsA("BasePart") and model:IsDescendantOf(workspace) then
-				targets[model] = head
+			local head = humanoid and (model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart"))
+			if head and head:IsA("BasePart") and humanoid.Health > 0 and model:IsDescendantOf(workspace) then
+				targets[model] = {head = head, humanoid = humanoid, player = player}
 			end
 		end
-		for kind, instances in pairs(overlays) do
+		for _, player in ipairs(players:GetPlayers()) do
+			if player ~= players.LocalPlayer then
+				addTarget(player.Character, player)
+			end
+		end
+		if runService:IsStudio() then
+			for _, model in ipairs(collection:GetTagged("OLOTestCharacter")) do
+				if not targets[model] then
+					addTarget(model, players:GetPlayerFromCharacter(model))
+				end
+			end
+		end
+		for _, instances in pairs(overlays) do
 			for model, overlay in pairs(instances) do
 				if not targets[model] then
 					overlay:Destroy()
@@ -120,7 +135,9 @@ local function mount(playerGui, iconId)
 				end
 			end
 		end
-		for model, head in pairs(targets) do
+		local character = players.LocalPlayer.Character
+		local origin = character and character:FindFirstChild("HumanoidRootPart")
+		for model, target in pairs(targets) do
 			if enabled.box then
 				local proxy = overlays.box[model]
 				if not proxy then
@@ -138,34 +155,65 @@ local function mount(playerGui, iconId)
 				proxy.CFrame = bounds
 				proxy.Parent = workspace
 			end
-			if enabled.name then
+			if enabled.name or enabled.health or enabled.distance then
 				local tag = overlays.name[model]
 				if not tag then
 					tag = create("BillboardGui", gui, {
-						Name = "OLONameTag", Size = UDim2.fromOffset(180, 28),
-						StudsOffsetWorldSpace = Vector3.new(0, 2, 0),
+						Name = "OLONameTag", Size = UDim2.fromOffset(240, 72),
+						StudsOffsetWorldSpace = Vector3.new(0, 3, 0),
 						AlwaysOnTop = false,
 					})
-					local text = label(tag, "", 0, 28, 15, Color3.new(1, 1, 1), true)
+					local text = label(tag, "", 0, 72, 14, white, true)
 					text.TextXAlignment = Enum.TextXAlignment.Center
+					text.TextStrokeTransparency = 0.35
 					overlays.name[model] = tag
 				end
-				tag.Adornee = head
-				local player = game:GetService("Players"):GetPlayerFromCharacter(model)
-				tag.Label.Text = player and player.Name or model.Name
+				tag.Adornee = target.head
+				local lines = {}
+				if enabled.name then
+					local player = target.player
+					local name = player and player.Name or model.Name
+					if player and player.DisplayName ~= player.Name then
+						name = player.DisplayName .. " (@" .. player.Name .. ")"
+					end
+					table.insert(lines, name)
+				end
+				if enabled.health then
+					local humanoid = target.humanoid
+					table.insert(lines, string.format("HP %.0f / %.0f", humanoid.Health, humanoid.MaxHealth))
+				end
+				if enabled.distance then
+					local root = model:FindFirstChild("HumanoidRootPart") or target.head
+					local distance = "Distance: --"
+					if origin and origin:IsA("BasePart") and root:IsA("BasePart") then
+						distance = string.format("%.0f studs", (root.Position - origin.Position).Magnitude)
+					end
+					table.insert(lines, distance)
+				end
+				tag.Label.Text = table.concat(lines, "\n")
 			end
 		end
 	end
 
 	local function setVisual(kind, active)
 		enabled[kind] = active
-		if not active then
-			clear(kind)
+		if not enabled.box then
+			clear("box")
 		end
-		if enabled.box or enabled.name then
+		if not (enabled.name or enabled.health or enabled.distance) then
+			clear("name")
+		end
+		if enabled.box or enabled.name or enabled.health or enabled.distance then
 			updateOverlays()
 			if not frameConnection then
-				frameConnection = runService.RenderStepped:Connect(updateOverlays)
+				local elapsed = 0
+				frameConnection = runService.Heartbeat:Connect(function(delta)
+					elapsed = elapsed + delta
+					if elapsed >= 0.1 then
+						elapsed = 0
+						updateOverlays()
+					end
+				end)
 			end
 		elseif frameConnection then
 			frameConnection:Disconnect()
@@ -185,19 +233,19 @@ local function mount(playerGui, iconId)
 		local button = create("TextButton", page, {
 			Name = kind, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
 			BackgroundColor3 = background, BorderSizePixel = 0, Text = "",
-			AutoButtonColor = testMode, Active = testMode, Selectable = testMode,
+			AutoButtonColor = true, Active = true, Selectable = true,
 		})
 		finish(button, 6)
-		label(button, title, 0, 38, 15, white, false).Position = UDim2.fromOffset(10, 0)
+		local titleLabel = label(button, title, 0, 38, 15, white, false)
+		titleLabel.Position = UDim2.fromOffset(10, 0)
+		titleLabel.Size = UDim2.new(1, -72, 0, 38)
 		local status = label(button, "OFF", 0, 38, 13, muted, true)
 		status.Size = UDim2.new(1, -10, 0, 38)
 		status.TextXAlignment = Enum.TextXAlignment.Right
 		button.Activated:Connect(function()
-			if testMode then
-				setVisual(kind, not enabled[kind])
-				status.Text = enabled[kind] and "ON" or "OFF"
-				status.TextColor3 = enabled[kind] and accent or muted
-			end
+			setVisual(kind, not enabled[kind])
+			status.Text = enabled[kind] and "ON" or "OFF"
+			status.TextColor3 = enabled[kind] and accent or muted
 		end)
 	end
 
@@ -208,13 +256,12 @@ local function mount(playerGui, iconId)
 			label(page, "Welcome to OLO", 10, 30, 20, white, true)
 			label(page, "Select a tab to explore. Tap the OLO icon to hide or reopen this window.", 42, 68, 15, muted, false)
 		end},
-		{name = "Visuals", height = 148, build = function(page)
-			label(page, "ESP", 4, 24, 16, white, true)
+		{name = "Visuals", height = 216, build = function(page)
+			label(page, "Player info", 4, 24, 16, white, true)
 			visualToggle(page, "3D Box", "box", 32)
 			visualToggle(page, "Name Tag", "name", 78)
-			if not testMode then
-				label(page, "Available in Studio tests.", 120, 24, 13, muted, false)
-			end
+			visualToggle(page, "Health", "health", 124)
+			visualToggle(page, "Distance", "distance", 170)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)

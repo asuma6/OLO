@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.17"
+local VERSION = "v0.0.19"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -504,21 +504,90 @@ local function mount(playerGui, iconId)
 	local function loadAuraFramework(now)
 		if auraLoading or now < auraNextLookup then return end
 		auraNextLookup = now + 2
-		local scripts = players.LocalPlayer:FindFirstChild("PlayerScripts")
-		local module = scripts and scripts:FindFirstChild("CombatFramework")
-		if not module or not module:IsA("ModuleScript") then return end
+		-- CombatFramework may live under PlayerScripts, ReplicatedStorage.Modules, or ReplicatedStorage.
+		local function findAuraModule()
+			local scripts = players.LocalPlayer:FindFirstChild("PlayerScripts")
+			if scripts then
+				local candidate = scripts:FindFirstChild("CombatFramework")
+				if candidate and candidate:IsA("ModuleScript") then
+					return candidate, "PlayerScripts.CombatFramework"
+				end
+			end
+			local ok, rs = pcall(function() return game:GetService("ReplicatedStorage") end)
+			if ok and rs then
+				local mods = rs:FindFirstChild("Modules")
+				if mods then
+					local candidate = mods:FindFirstChild("CombatFramework")
+					if candidate and candidate:IsA("ModuleScript") then
+						return candidate, "ReplicatedStorage.Modules.CombatFramework"
+					end
+				end
+				local candidate = rs:FindFirstChild("CombatFramework")
+				if candidate and candidate:IsA("ModuleScript") then
+					return candidate, "ReplicatedStorage.CombatFramework"
+				end
+			end
+			return nil, ""
+		end
+		local module, modulePath = findAuraModule()
+		if not module then
+			auraError = "CombatFramework not found (searched PlayerScripts, ReplicatedStorage.Modules, ReplicatedStorage)"
+			return
+		end
 		auraLoading = true
 		local generation = auraGeneration
 		task.spawn(function()
 			local ok, result = pcall(function()
 				local loaded = require(module)
-				if type(loaded) == "table" and loaded.activeController then return loaded end
-				local inspect = env.getupvalues or (debug and debug.getupvalues)
-				if type(loaded) == "function" and type(inspect) == "function" then
-					for _, value in pairs(inspect(loaded)) do
-						if type(value) == "table" and value.activeController then return value end
+				-- Direct property access first: works without upvalue inspection APIs.
+				if type(loaded) == "table" and type(loaded.activeController) == "table" then
+					return loaded
+				end
+				-- Fall back to upvalue inspection if the executor provides it.
+				local inspectMany = env.getupvalues or (debug and debug.getupvalues)
+				local inspectOne = env.getupvalue or (debug and debug.getupvalue)
+				local queue, seen = {{value = loaded, depth = 0}}, {}
+				local cursor, inspected = 1, false
+				local function enqueue(value, depth)
+					if #queue < 256 and depth <= 4 and (type(value) == "table" or type(value) == "function") then
+						table.insert(queue, {value = value, depth = depth})
 					end
 				end
+				while cursor <= #queue do
+					local entry = queue[cursor]; cursor += 1
+					local value, depth = entry.value, entry.depth
+					if not seen[value] then
+						seen[value] = true
+						if type(value) == "table" then
+							local controller = rawget(value, "activeController")
+							if type(controller) == "table" then return value end
+							for _, child in next, value do enqueue(child, depth + 1) end
+						elseif depth < 4 then
+							if type(inspectMany) == "function" then
+								local success, values = pcall(inspectMany, value)
+								if success and type(values) == "table" then
+									inspected = true
+									for _, child in next, values do enqueue(child, depth + 1) end
+								end
+							end
+							if type(inspectOne) == "function" then
+								for index = 1, 64 do
+									local success, first, second = pcall(inspectOne, value, index)
+									if not success or (first == nil and second == nil) then break end
+									inspected = true
+									-- Lua debug APIs return name,value; executors may return value only.
+									enqueue(first, depth + 1); enqueue(second, depth + 1)
+								end
+							end
+						end
+					end
+				end
+				-- Direct property already checked above. If no upvalue API exists and we
+				-- found no controller through the BFS, report it as unavailable.
+				if type(inspectMany) ~= "function" and type(inspectOne) ~= "function" then
+					error("CombatFramework exports no activeController; upvalue inspection unavailable", 0)
+				end
+				error("CombatFramework activeController not found in " .. modulePath, 0)
 			end)
 			if generation ~= auraGeneration or not aim.alive then return end
 			auraLoading = false

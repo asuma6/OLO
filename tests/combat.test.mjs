@@ -314,6 +314,8 @@ local inputService={GetFocusedTextBox=function() return typing end}
 local pending={}
 local task={spawn=function(fn) table.insert(pending,fn) end}
 local env={}
+local localDebug={}
+local debug=localDebug
 local require=function() return framework end
 ${between(main, '\t-- Mega Aura uses the equipped melee tool', '\t-- End Mega Aura controller.')}
 local function tick(now) updateAura(now) end
@@ -321,6 +323,52 @@ ${assertions}
 return true
 `);
 }
+
+test('Mega Aura reads controller upvalues from table exports and tolerates rejected functions', async () => {
+ await checkAura('aura-table-exports', `
+ local entry=function() end; local rejected=function() end
+ framework={start=entry,unsupported=rejected}; framework.self=framework
+ env.getupvalues=function(fn)
+  if fn==rejected then error('inspection denied') end
+  return {{activeController=controller}}
+ end
+ localSettings.MegaAura.Enabled=true; root.Size.Y=7.6
+ tick(0); pending[1](); tick(0.1)
+ assert(auraState=='Active' and attacks==1 and auraError==nil)
+ localSettings.MegaAura.Enabled=false; tick(1); assert(controller.hitboxMagnitude==60)
+ `);
+});
+
+for (const api of ['executor', 'debug']) {
+ test(`Mega Aura supports ${api} single-upvalue API and function exports`, async () => {
+  await checkAura(`aura-single-${api}`, `
+ local entry=function() end; framework=entry
+ local inspect=function(fn,index)
+  assert(fn==entry)
+  if index==1 then ${api === 'debug' ? "return 'state', {activeController=controller}" : 'return {activeController=controller}'} end
+ end
+ ${api === 'debug' ? 'localDebug.getupvalue=inspect' : 'env.getupvalue=inspect'}
+ localSettings.MegaAura.Enabled=true; root.Size.Y=7.6
+ tick(0); pending[1](); tick(0.1)
+ assert(auraState=='Active' and attacks==1 and auraError==nil)
+ `);
+ });
+}
+
+test('Mega Aura reports missing modules, unsupported exports and require failures, then retries', async () => {
+ await checkAura('aura-diagnostics', `
+ localSettings.MegaAura.Enabled=true; root.Size.Y=7.6
+ local savedModule=module; module=nil; tick(0)
+ assert(string.find(auraError,'CombatFramework not found',1,true) and attacks==0)
+ module=savedModule; framework={}; tick(2); pending[1]()
+ assert(string.find(auraError,'upvalue inspection unavailable',1,true) and attacks==0)
+ require=function() error('module load failed') end
+ tick(4); pending[2](); assert(string.find(auraError,'module load failed',1,true))
+ require=function() return {activeController=controller} end
+ tick(6); pending[3](); tick(6.1)
+ assert(auraError==nil and attacks==1 and auraState=='Active')
+ `);
+});
 
 test('Mega Aura requires Buddha transformation and melee equipment before extending range or attacking', async () => {
  await checkAura('aura-gates', `
