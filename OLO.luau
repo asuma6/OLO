@@ -215,8 +215,8 @@ local function mount(playerGui, iconId)
 		if not pressing and not charging then heldSkill = false end
 		local casting = pressing or charging or os.clock() - releasedAt < 0.45
 		local available = hookCount > 0 or movesetReady
-		if aim.enabled and available and origin and humanoid and humanoid.Health > 0 and tool
-			and casting and os.clock() >= bypassUntil and not input:GetFocusedTextBox() then
+		-- Discover targets while idle; gate attack correction separately.
+		if aim.enabled and origin and humanoid and humanoid.Health > 0 then
 			local closest = 1500
 			for _, player in ipairs(players:GetPlayers()) do
 				local model = player.Character
@@ -238,7 +238,8 @@ local function mount(playerGui, iconId)
 			if aim.part then
 				local lead = aim.prediction and math.clamp(closest / 660, 0, 0.35) or 0
 				aim.position = aim.part.Position + aim.part.AssemblyLinearVelocity * lead
-				aim.active = true
+				aim.active = available and tool ~= nil and casting
+					and os.clock() >= bypassUntil and not input:GetFocusedTextBox()
 			end
 		end
 		if aimStatus then
