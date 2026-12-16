@@ -115,7 +115,7 @@ local function mount(playerGui, iconId)
 	local loading = false
 	local combatError
 	local setCombat
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/21269310587455b72a8b180a20f49963ddc5cc88/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/5dfb064631e747942c96f0661f2e9f44b097f7f5/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
