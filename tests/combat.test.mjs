@@ -113,7 +113,7 @@ local api = {
 }
 local game = {HttpGet=function(_, url)
  requests+=1
- assert(string.find(url, "635c0c2d35f4b2d575a92691f5883279a2201f58", 1, true))
+ assert(string.find(url, "21269310587455b72a8b180a20f49963ddc5cc88", 1, true))
  if failDownload then error("network unavailable") end
  return "mock engine"
 end}

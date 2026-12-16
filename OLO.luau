@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.10"
+local VERSION = "v0.0.11"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -115,7 +115,7 @@ local function mount(playerGui, iconId)
 	local loading = false
 	local combatError
 	local setCombat
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/635c0c2d35f4b2d575a92691f5883279a2201f58/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/21269310587455b72a8b180a20f49963ddc5cc88/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -164,9 +164,12 @@ local function mount(playerGui, iconId)
 			aim.enabled = status.Enabled
 			aim.prediction = status.Prediction
 			aim.active = status.Active
+			local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
+				or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
 			aimStatus.Text = "Target: " .. status.Target .. " | Active: " .. tostring(status.Active)
-				.. "\nTool: " .. status.Tool .. " | Module Mouse: " .. tostring(status.ModuleMouse)
-				.. "\nOLO Combat"
+				.. "\nState: " .. (status.Reason or "Unknown")
+				.. "\nTool: " .. status.Tool .. " | Mouse: " .. tostring(status.ModuleMouse)
+				.. "\n" .. detail
 		else
 			aimStatus.Text = loading and "Loading complete combat runtime..."
 				or combatError and ("Load failed: " .. combatError)
