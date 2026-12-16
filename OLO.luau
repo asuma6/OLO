@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.9"
+local VERSION = "v0.0.10"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -115,7 +115,7 @@ local function mount(playerGui, iconId)
 	local loading = false
 	local combatError
 	local setCombat
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/f8662eb37241ab164d83c1cc9c4305b8e8dedf79/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/635c0c2d35f4b2d575a92691f5883279a2201f58/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -166,7 +166,7 @@ local function mount(playerGui, iconId)
 			aim.active = status.Active
 			aimStatus.Text = "Target: " .. status.Target .. " | Active: " .. tostring(status.Active)
 				.. "\nTool: " .. status.Tool .. " | Module Mouse: " .. tostring(status.ModuleMouse)
-				.. "\nRuntime: full Delta bb29153"
+				.. "\nOLO Combat"
 		else
 			aimStatus.Text = loading and "Loading complete combat runtime..."
 				or combatError and ("Load failed: " .. combatError)
@@ -179,6 +179,35 @@ local function mount(playerGui, iconId)
 			overlay:Destroy()
 			overlays[kind][model] = nil
 		end
+	end
+
+	-- Bound only the avatar's body, never equipped tools, accessories or skill effects.
+	local bodyParts = {
+		Head = true, Torso = true, UpperTorso = true, LowerTorso = true,
+		["Left Arm"] = true, ["Right Arm"] = true, ["Left Leg"] = true, ["Right Leg"] = true,
+		LeftUpperArm = true, LeftLowerArm = true, LeftHand = true,
+		RightUpperArm = true, RightLowerArm = true, RightHand = true,
+		LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
+		RightUpperLeg = true, RightLowerLeg = true, RightFoot = true,
+	}
+	local function bodyBounds(model, root)
+		local low, high
+		for _, part in ipairs(model:GetChildren()) do
+			if part:IsA("BasePart") and bodyParts[part.Name] then
+				local relative = root.CFrame:ToObjectSpace(part.CFrame)
+				local half = part.Size * 0.5
+				local r, u, l = relative.RightVector, relative.UpVector, relative.LookVector
+				local extent = Vector3.new(
+					math.abs(r.X) * half.X + math.abs(u.X) * half.Y + math.abs(l.X) * half.Z,
+					math.abs(r.Y) * half.X + math.abs(u.Y) * half.Y + math.abs(l.Y) * half.Z,
+					math.abs(r.Z) * half.X + math.abs(u.Z) * half.Y + math.abs(l.Z) * half.Z)
+				local p = relative.Position
+				low = low and low:Min(p - extent) or p - extent
+				high = high and high:Max(p + extent) or p + extent
+			end
+		end
+		if not low then return root.CFrame, root.Size end
+		return root.CFrame * CFrame.new((low + high) * 0.5), high - low
 	end
 
 	local function updateOverlays()
@@ -229,7 +258,9 @@ local function mount(playerGui, iconId)
 					})
 					overlays.box[model] = proxy
 				end
-				local bounds, size = model:GetBoundingBox()
+				local root = model:FindFirstChild("HumanoidRootPart")
+				if not root or not root:IsA("BasePart") then root = target.head end
+				local bounds, size = bodyBounds(model, root)
 				proxy.Size = size
 				proxy.Bounds.Size = size
 				proxy.CFrame = bounds
@@ -297,14 +328,8 @@ local function mount(playerGui, iconId)
 		if enabled.box or enabled.name or enabled.health or enabled.distance then
 			updateOverlays()
 			if not frameConnection then
-				local elapsed = 0
-				frameConnection = runService.Heartbeat:Connect(function(delta)
-					elapsed = elapsed + delta
-					if elapsed >= 0.1 then
-						elapsed = 0
-						updateOverlays()
-					end
-				end)
+				-- Follow the rendered pose and camera instead of lagging behind at 10 Hz.
+				frameConnection = runService.RenderStepped:Connect(updateOverlays)
 			end
 		elseif frameConnection then
 			frameConnection:Disconnect()
@@ -359,7 +384,7 @@ local function mount(playerGui, iconId)
 			visualToggle(page, "Distance", "distance", 170)
 		end},
 		{name = "Combat", height = 336, build = function(page)
-			label(page, "Silent Aim / Delta runtime", 0, 26, 16, white, true)
+			label(page, "Combat", 0, 26, 16, white, true)
 			local function toggle(title, key, y)
 				local button = create("TextButton", page, {
 					Name = key, Text = "", TextSize = 14,
@@ -379,7 +404,7 @@ local function mount(playerGui, iconId)
 			toggle("Silent Aim", "enabled", 32)
 			toggle("3D prediction", "prediction", 78)
 			local settings = create("TextButton", page, {
-				Name = "CombatSettings", Text = "Open full combat settings", TextSize = 14,
+				Name = "CombatSettings", Text = "Combat settings", TextSize = 14,
 				Font = Enum.Font.GothamMedium, TextColor3 = white,
 				BackgroundColor3 = background, BorderSizePixel = 0,
 				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 124),
@@ -389,7 +414,7 @@ local function mount(playerGui, iconId)
 				if combat then combat.ShowSettings() end
 			end)
 			aimStatus = label(page, "Combat not loaded.", 170, 80, 13, accent, false)
-			label(page, "Enable Silent Aim first. Full upstream targeting, prediction and combat hooks. Original F / movement / Fruit M1 exclusions remain. Rejoin once when upgrading from v0.0.8.", 256, 76, 12, muted, false)
+			label(page, "Enable Silent Aim to load Combat. Open Combat settings for targeting, prediction and key bindings. Changes apply immediately.", 256, 76, 12, muted, false)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)
