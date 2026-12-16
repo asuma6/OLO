@@ -1359,6 +1359,35 @@ local function isBypassedActionNow(): boolean
     return false
 end
 
+-- Poll skill transitions outside hooks so a missed input event cannot lose a charged cast.
+-- Keep accepted timestamps stable while held, and synthesize each release only once.
+local function reconcileCombatSkillInput(now: number)
+    if HookState.WindowFocused == false or UserInputService:GetFocusedTextBox() ~= nil then return end
+    for key, name in pairs(SKILL_KEYS) do
+        local down = UserInputService:IsKeyDown(key)
+        if down and KeyHoldStates[key] ~= true then
+            KeyHoldStates[key] = true
+            HookState.ActiveSkillKey = name
+            Env.__BFActiveSkillKey = name
+            HookState.LastSkillTick = now
+            Env.__BFLastSkillTick = now
+            HookState.LastSkillRelTick = 0
+            Env.__BFLastSkillRelTick = 0
+            HookState.AbilityBypassUntil = 0
+            HookState.SkillFBypassUntil = 0
+            HookState.FruitM1BypassUntil = 0
+            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.75)
+        elseif not down and KeyHoldStates[key] == true then
+            KeyHoldStates[key] = nil
+            if HookState.ActiveSkillKey == name then
+                HookState.LastSkillRelTick = now
+                Env.__BFLastSkillRelTick = now
+                HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.42)
+            end
+        end
+    end
+end
+
 local function isSilentHookReady(isGunRemote: boolean?, forMouse: boolean?): boolean
     if not Session.IsAlive() or not HookState.Active or HookState.PredPos == nil then
         return false
@@ -3956,6 +3985,7 @@ local function updateCombatFrame(dt: number)
             or (eqData == nil and not eqNameLow:find("guitar", 1, true) and not eqNameLow:find("cannon", 1, true) and not eqNameLow:find("bazooka", 1, true)))
     local hObj = eqTool and eqTool:FindFirstChild("Holding")
     HookState.ToolHolding = (hObj ~= nil and hObj:IsA("BoolValue") and hObj.Value == true)
+    reconcileCombatSkillInput(now)
     local usingSkillNow, activeSkKey = isSkillInputActive(
         eqTool,
         tonumber(HookState.LastSkillTick) or 0,

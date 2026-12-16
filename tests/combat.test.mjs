@@ -301,6 +301,49 @@ return true
 `);
 });
 
+test('missed skill events preserve charged fruit casts and release windows without refreshing held timestamps', async () => {
+  const frame = between(vendor, 'local function updateCombatFrame', '-- A transient despawn/streaming failure');
+  const pollAt = frame.indexOf('reconcileCombatSkillInput(now)');
+  assert.ok(pollAt >= 0 && pollAt < frame.indexOf('local usingSkillNow'));
+  await checkLuau('polled-skill-lifecycle', inputFixture + `
+local COMBAT_SKILL_NAMES={Z=true,X=true,C=true,V=true}
+${between(vendor, 'local function isSkillInputActive', 'local SkillSharedCache:')}
+local function poll()
+ reconcileCombatSkillInput(now)
+ return isBypassedActionNow()
+end
+HookState.ToolKind="Blox Fruit"
+HookState.ActiveSkillKey="F"; HookState.ToolHolding=true
+keys.Z=true
+assert(not poll())
+assert(HookState.ActiveSkillKey=="Z" and Env.__BFActiveSkillKey=="Z" and KeyHoldStates.Z)
+local pressedAt=HookState.LastSkillTick
+now+=0.2; assert(not poll())
+assert(HookState.LastSkillTick==pressedAt)
+-- InputEnded may arrive before the next render, even when InputBegan was lost.
+keys.Z=nil; callbacks.ended({KeyCode="Z"})
+assert(HookState.LastSkillRelTick==now and not poll())
+local usingSkill, skillName=isSkillInputActive(nil,HookState.LastSkillTick,HookState.LastSkillRelTick)
+assert(usingSkill and skillName=="Z")
+HookState.ToolHolding=false
+now+=0.2; assert(not poll())
+now+=0.6; assert(poll())
+-- A lost release is detected once; continued polling must not renew the window.
+keys.X=true; assert(not poll())
+keys.X=nil; now+=0.1; assert(not poll())
+local releasedAt=HookState.LastSkillRelTick
+now+=0.2; assert(not poll())
+assert(HookState.LastSkillRelTick==releasedAt and KeyHoldStates.X==nil)
+now+=0.6; assert(poll())
+-- Text input and focus loss never synthesize a combat press.
+callbacks.typing(); focused={}; keys.C=true; poll()
+assert(HookState.ActiveSkillKey==nil and next(KeyHoldStates)==nil)
+focused=nil; callbacks.lost(); poll()
+assert(HookState.ActiveSkillKey==nil and next(KeyHoldStates)==nil)
+return true
+`);
+});
+
 test('late modules and failed hooks retry without stacking; reload retains native Mouse data', async () => {
   const installer = between(vendor, '-- OLO hook lifecycle:', '-- 5. PLAYER ESP');
   await checkLuau('hook-retry-lifecycle', `
