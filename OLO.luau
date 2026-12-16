@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.12"
+local VERSION = "v0.0.13"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -54,13 +54,21 @@ local function mount(playerGui, iconId)
 		BackgroundColor3 = background, BorderSizePixel = 0,
 	})
 	finish(panel, 16)
+	local panelMoved = false
+	local function clampPosition(target, x, y)
+		local viewport, size = gui.AbsoluteSize, target.AbsoluteSize
+		target.Position = UDim2.fromOffset(math.clamp(x, 0, math.max(0, viewport.X - size.X)),
+			math.clamp(y, 0, math.max(0, viewport.Y - size.Y)))
+	end
 	local function layout()
 		local viewport = gui.AbsoluteSize
 		local beside = viewport.Y < 350 and viewport.X >= 390
 		local x, y = beside and 80 or 12, beside and 12 or 80
-		panel.Position = UDim2.fromOffset(x, y)
 		panel.Size = UDim2.fromOffset(math.clamp(viewport.X - x - 12, 1, 400),
 			math.clamp(viewport.Y - y - 12, 1, 258))
+		if not panelMoved then panel.Position = UDim2.fromOffset(x, y) end
+		clampPosition(panel, panel.Position.X.Offset, panel.Position.Y.Offset)
+		clampPosition(launcher, launcher.Position.X.Offset, launcher.Position.Y.Offset)
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
 	local header = create("Frame", panel, {
@@ -70,6 +78,47 @@ local function mount(playerGui, iconId)
 	label(header, "OLO", 0, 40, 24, white, true)
 	local version = label(header, VERSION, 0, 40, 13, accent, false)
 	version.TextXAlignment = Enum.TextXAlignment.Right
+	-- Drag only the launcher or title bar, leaving controls and scrolling independent.
+	local inputService = game:GetService("UserInputService")
+	local dragConnections = {}
+	local drag
+	local suppressLauncher = false
+	local dragHandle = create("TextButton", header, {
+		Name = "DragHandle", Text = "", BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1), Active = true, AutoButtonColor = false,
+	})
+	local function bindDrag(handle, target)
+		table.insert(dragConnections, handle.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			if target == launcher then suppressLauncher = false end
+			drag = {target = target, x = input.Position.X, y = input.Position.Y,
+				left = target.Position.X.Offset, top = target.Position.Y.Offset, moved = false}
+		end))
+	end
+	local function updateDrag(input)
+		if not drag then return end
+		local dx, dy = input.Position.X - drag.x, input.Position.Y - drag.y
+		if not drag.moved and dx * dx + dy * dy < 25 then return end
+		drag.moved = true
+		if drag.target == launcher then suppressLauncher = true else panelMoved = true end
+		clampPosition(drag.target, drag.left + dx, drag.top + dy)
+	end
+	bindDrag(launcher, launcher)
+	bindDrag(dragHandle, panel)
+	table.insert(dragConnections, inputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then updateDrag(input) end
+	end))
+	table.insert(dragConnections, inputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			updateDrag(input)
+			drag = nil
+		end
+	end))
+	table.insert(dragConnections, inputService.WindowFocusReleased:Connect(function() drag = nil end))
+	gui.Destroying:Connect(function()
+		drag = nil
+		for _, connection in ipairs(dragConnections) do connection:Disconnect() end
+	end)
 	local nav = create("Frame", panel, {
 		Name = "Tabs", Position = UDim2.fromOffset(16, 58),
 		Size = UDim2.new(1, -32, 0, 46), BackgroundColor3 = line, BorderSizePixel = 0,
@@ -251,7 +300,20 @@ local function mount(playerGui, iconId)
 			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false,
 			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, height),
 		})
+		local arrow = create("TextLabel", button, {
+			Name = "OptionsArrow", Text = "▶", TextSize = 12, TextColor3 = accent,
+			Font = Enum.Font.GothamBold, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(8, 0), Size = UDim2.fromOffset(18, 38),
+		})
+		local titleLabel = button:FindFirstChild("Label")
+		if titleLabel then
+			titleLabel.Position = UDim2.fromOffset(30, 0)
+			titleLabel.Size = UDim2.new(0.65, -30, 0, 38)
+		else
+			create("UIPadding", button, {PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 24)})
+		end
 		local function resize()
+			arrow.Text = options.Visible and "▼" or "▶"
 			page.Size = UDim2.new(1, -6, 0, y + (options.Visible and height or 0))
 		end
 		button.MouseButton2Click:Connect(function()
@@ -367,6 +429,7 @@ local function mount(playerGui, iconId)
 	end
 	selectTab(1)
 	launcher.Activated:Connect(function()
+		if suppressLauncher then return end
 		panel.Visible = not panel.Visible
 		outline.Color = panel.Visible and accent or line
 	end)

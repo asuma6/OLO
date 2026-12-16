@@ -208,7 +208,7 @@ local function signal()
 end
 local nodes={}
 local Instance={new=function(class)
- local n={ClassName=class, children={}, Activated=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(),
+ local n={ClassName=class, children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(),
   AbsoluteSize={X=800,Y=600}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name then return v end end end
@@ -217,6 +217,7 @@ local Instance={new=function(class)
  function n:Destroy() self.Destroying:Fire() end
  setmetatable(n,{__newindex=function(t,k,v)
   rawset(t,k,v)
+  if k=='Size' then rawset(t,'AbsoluteSize',{X=v[2],Y=v[4]}) end
   if k=='Parent' and v then table.insert(v.children,t) end
  end})
  table.insert(nodes,n)
@@ -226,7 +227,9 @@ local playerGui=Instance.new('PlayerGui')
 playerGui.Name='PlayerGui'
 local player=Instance.new('Player'); playerGui.Parent=player
 local render=signal()
+local inputService={InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal()}
 local game={GetService=function(_,name)
+ if name=='UserInputService' then return inputService end
  if name=='Players' then return {LocalPlayer=player} end
  if name=='RunService' then return {RenderStepped=render} end
  error(name)
@@ -235,7 +238,8 @@ local Enum=setmetatable({},{__index=function(t,k)
  local group=setmetatable({},{__index=function(_,v) return v end}); t[k]=group; return group
 end})
 local UDim={new=function(...) return {...} end}
-local UDim2={new=function(...) return {...} end,fromOffset=function(...) return {...} end,fromScale=function(...) return {...} end}
+local function udim2(xs,x,ys,y) return {xs,x,ys,y,X={Scale=xs,Offset=x},Y={Scale=ys,Offset=y}} end
+local UDim2={new=udim2,fromOffset=function(x,y) return udim2(0,x,0,y) end,fromScale=function(x,y) return udim2(x,0,y,0) end}
 local Color3={fromHex=function(s) return s end,new=function(...) return {...} end}
 local Vector2={zero={}}
 local Config={Silent={Enabled=false,Prediction=true,Mode='Always'},ESP={
@@ -274,15 +278,19 @@ assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
 local visualOptions=visual:FindFirstChild('FeatureOptions')
 local combatOptions=combatPage:FindFirstChild('FeatureOptions')
 assert(not visualOptions.Visible and not combatOptions.Visible)
+assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▶')
+assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▶')
 assert(visual.Size[4]==188 and combatPage.Size[4]==124)
 for _,node in ipairs(nodes) do
  if node.ClassName=='TextLabel' then assert(not string.find(node.Text,'Delta Suite',1,true)) end
 end
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
 assert(visualOptions.Visible and visual.Size[4]==878)
+assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▼')
 assert(not combatOptions.Visible and requests==0 and not Config.ESP.Enabled)
 combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
 assert(combatOptions.Visible and combatPage.Size[4]==382)
+assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▼')
 assert(requests==0 and not Config.Silent.Enabled)
 gui:FindFirstChild('ToggleOLO').Activated:Fire()
 tabs:FindFirstChild('Visuals').Activated:Fire()
@@ -315,6 +323,8 @@ local distanceBefore=Config.ESP.MaxDistance
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
 combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
 assert(not visualOptions.Visible and not combatOptions.Visible)
+assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▶')
+assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▶')
 assert(visual.Size[4]==188 and combatPage.Size[4]==124)
 assert(Config.ESP.Enabled and not Config.Silent.Enabled and requests==1)
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
@@ -326,7 +336,37 @@ combatOptions:FindFirstChild('CombatSettings').Activated:Fire()
 assert(shown and requests==1)
 visual:FindFirstChild('Enabled').Activated:Fire()
 assert(not Config.ESP.Enabled and not Config.Silent.Enabled)
+local launcher=gui:FindFirstChild('ToggleOLO')
+local handle=panel:FindFirstChild('Header'):FindFirstChild('DragHandle')
+local function mouse(kind,x,y) return {UserInputType=kind,Position={X=x,Y=y}} end
+local function dragFrom(handle,x,y,toX,toY)
+ handle.InputBegan:Fire(mouse('MouseButton1',x,y))
+ inputService.InputChanged:Fire(mouse('MouseMovement',toX,toY))
+ inputService.InputEnded:Fire(mouse('MouseButton1',toX,toY))
+end
+local visible=panel.Visible
+-- Dragging the launcher must not toggle the window on release.
+dragFrom(launcher,20,20,120,100)
+assert(launcher.Position.X.Offset==112 and launcher.Position.Y.Offset==92)
+launcher.Activated:Fire(); assert(panel.Visible==visible)
+-- A subsequent small click still toggles normally.
+dragFrom(launcher,120,100,122,101)
+launcher.Activated:Fire(); assert(panel.Visible~=visible)
+local left,top=panel.Position.X.Offset,panel.Position.Y.Offset
+dragFrom(handle,40,100,140,180)
+assert(panel.Position.X.Offset==left+100 and panel.Position.Y.Offset==top+80)
+-- Dragging outside the viewport keeps each target reachable.
+dragFrom(handle,0,0,9999,9999)
+assert(panel.Position.X.Offset==gui.AbsoluteSize.X-panel.AbsoluteSize.X)
+assert(panel.Position.Y.Offset==gui.AbsoluteSize.Y-panel.AbsoluteSize.Y)
+dragFrom(launcher,0,0,-9999,-9999)
+assert(launcher.Position.X.Offset==0 and launcher.Position.Y.Offset==0)
+handle.InputBegan:Fire(mouse('MouseButton1',0,0))
+inputService.WindowFocusReleased:Fire()
+local saved=panel.Position
+inputService.InputChanged:Fire(mouse('MouseMovement',10,10)); assert(panel.Position==saved)
 gui:Destroy(); assert(not alive)
+inputService.InputChanged:Fire(mouse('MouseMovement',100,100)); assert(panel.Position==saved)
 return true
 `);
   });
