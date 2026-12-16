@@ -1,5 +1,5 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
-local ICON_ID = "90008438969707"
+local ICON_ID = "139314298804692"
 
 local VERSION = "v0.0.2"
 
