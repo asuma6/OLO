@@ -81,7 +81,7 @@ api.SetPrediction(false)
 assert(not Config.Silent.Prediction)
 local state = api.GetStatus()
 assert(state.Target == "Target" and state.Tool == "Gun" and state.Active and state.ModuleMouse)
-assert(state.Tracking and state.Reason == "Ready")
+assert(state.Tracking and state.Reason == "Ready" and state.ReasonText == "Ready")
 bypass=true
 state=api.GetStatus()
 assert(state.Tracking and not state.Active and state.Reason == "F skill")
@@ -250,17 +250,10 @@ return true
 `);
 });
 
-test('Japanese settings labels and live status translate without changing enum or player values', async () => {
- await checkLuau('japanese-presentation', `
-${between(vendor, 'local JapaneseText = {', 'local function localizeControl')}
-assert(japaneseText('Silent Aim')=='照準補正')
-assert(japaneseText('Hold')=='押している間')
-assert(japaneseText('RCtrl: Hide')=='RCtrl: 非表示')
-assert(japaneseText('Lock: Test Player (125m) [SAFE]')=='対象: Test Player（125m） [安全地帯]')
-assert(japaneseText('FOCUS: User (Wait)')=='固定: User（待機）')
-assert(japaneseText('TestUser123')=='TestUser123')
-return true
-`);
+test('English presentation uses original runtime labels without translation listeners', () => {
+ assert.ok(!vendor.includes('Session.Bind(ScreenGui.DescendantAdded, localizeControl)'));
+ assert.ok(!main.match(/[ぁ-んァ-ヶ一-龯]/));
+ assert.ok(vendor.includes('.. ": Hide"'));
 });
 
 for (const first of ['ESP', 'Combat']) {
@@ -280,6 +273,7 @@ local Instance={new=function(class)
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
  function n:WaitForChild(name) return self:FindFirstChild(name) end
+ function n:FindFirstChildOfClass(class) for _,v in ipairs(self.children) do if v.ClassName==class and not v.destroyed then return v end end end
  function n:IsFocused() return self.focused end
  function n:Destroy() self.destroyed=true; self.Destroying:Fire() end
  setmetatable(n,{__newindex=function(t,k,v)
@@ -295,7 +289,8 @@ playerGui.Name='PlayerGui'
 local player=Instance.new('Player'); playerGui.Parent=player
 player.Name='OLOTester'; player.DisplayName='テスト利用者'; player.UserId=12345; player.AccountAge=365
 local pendingTasks={}
-local task={spawn=function(fn) table.insert(pendingTasks,fn) end}
+local task={spawn=function(fn) table.insert(pendingTasks,fn) end, defer=function(fn) fn() end, wait=function() end}
+player.CharacterRemoving=signal()
 local function clone(value)
  if type(value)~='table' then return value end
  local result={}; for key,item in pairs(value) do result[key]=clone(item) end; return result
@@ -309,12 +304,22 @@ end,JSONDecode=function(_,text) assert(encodedValues[tonumber(text)],'invalid JS
 local avatarFail=false
 local avatar
 local render=signal()
-local inputService={InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal()}
+local keys, typing = {}, nil
+local inputService={InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal(),WindowFocused=signal(),
+ GetFocusedTextBox=function() return typing end,IsKeyDown=function(_,key) return keys[key] or false end}
+local roster={player}
+local playerService={LocalPlayer=player,PlayerAdded=signal(),PlayerRemoving=signal(),GetPlayers=function() return table.clone(roster) end,
+ GetUserThumbnailAsync=function(_,id,kind,size)
+  assert(id==12345 and kind=='HeadShot' and size=='Size420x420')
+  if avatarFail then error('thumbnail unavailable') end
+  return 'rbxthumb://test-headshot',true
+ end}
+local workspace={CurrentCamera=nil}
+local pingFail=false
 local game={GetService=function(_,name)
+ if name=='Stats' then if pingFail then error('stats unavailable') end; return {Network={ServerStatsItem={['Data Ping']={GetValue=function() return 42.4 end}}}} end
  if name=='UserInputService' then return inputService end
- if name=='Players' then return {LocalPlayer=player,CreateHumanoidModelFromUserIdAsync=function(_,id)
-  assert(id==12345); if avatarFail then error('avatar unavailable') end; return avatar
- end,CreateHumanoidModelFromUserId=function() error('avatar unavailable') end} end
+ if name=='Players' then return playerService end
  if name=='HttpService' then return httpService end
  if name=='RunService' then return {RenderStepped=render} end
  error(name)
@@ -327,12 +332,25 @@ local function udim2(xs,x,ys,y) return {xs,x,ys,y,X={Scale=xs,Offset=x},Y={Scale
 local UDim2={new=udim2,fromOffset=function(x,y) return udim2(0,x,0,y) end,fromScale=function(x,y) return udim2(x,0,y,0) end}
 local Color3={fromHex=function(s) return s end,new=function(...) return {...} end,fromRGB=function(...) return {...} end}
 local Vector2={zero={}}
-local Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},{__add=function(a,b) return {X=a.X+b.X,Y=a.Y+b.Y,Z=a.Z+b.Z} end}) end}
-local CFrame={new=function() return {} end,lookAt=function(a,b) return {from=a,to=b} end}
-avatar=Instance.new('Model')
-function avatar:GetDescendants() return {} end
-function avatar:PivotTo() self.pivoted=true end
-function avatar:GetBoundingBox() return {Position=Vector3.new(0,3,0)},Vector3.new(4,6,2) end
+local vectorMeta={}
+local function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end
+vectorMeta.__add=function(a,b) return vector(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
+vectorMeta.__mul=function(a,b) return vector(a.X*b,a.Y*b,a.Z*b) end
+vectorMeta.__index=function(v,k)
+ local magnitude=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+ if k=='Magnitude' then return magnitude end
+ if k=='Unit' then return vector(v.X/magnitude,v.Y/magnitude,v.Z/magnitude) end
+end
+local Vector3={new=vector,zero=vector(0,0,0),yAxis=vector(0,1,0)}
+local function character()
+ local model=Instance.new('Model')
+ local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model
+ local humanoid=Instance.new('Humanoid'); humanoid.Name='Humanoid'; humanoid.Parent=model
+ humanoid.Health=100; humanoid.AutoRotate=true; humanoid.PlatformStand=false
+ function humanoid:ChangeState(state) self.state=state end
+ return model,root,humanoid
+end
+workspace.CurrentCamera={CFrame={LookVector=vector(0,0,-1),RightVector=vector(1,0,0),Rotation='camera rotation'}}
 local Config={Settings={},Silent={Enabled=false,Prediction=true,Mode='Always'},ESP={
  Enabled=false,Box='Corner',Highlights=false,HealthBar=true,Skeleton=false,Tracers=false,
  Arrows=true,TeamCheck=false,MaxDistance=12000,NameLevel=true,HealthText=true,Distance=true,
@@ -362,18 +380,84 @@ runMain()
 local gui=playerGui:FindFirstChild('OLO')
 local panel=gui:FindFirstChild('Window')
 local body=panel:FindFirstChild('Content')
-local visual=body:FindFirstChild('Visuals')
-local combatPage=body:FindFirstChild('Combat')
+local visual=body:FindFirstChild('Visuals'):FindFirstChild('ESPSection')
+local combatPage=body:FindFirstChild('Combat'):FindFirstChild('AimSection')
 local tabs=panel:FindFirstChild('Tabs')
 assert(panel.Size[2]==900 and panel.Size[4]==680)
-assert(tabs:FindFirstChild('Home').Text=='ホーム' and tabs:FindFirstChild('Settings').Text=='設定')
+assert(tabs:FindFirstChild('Home').Text=='Home' and tabs:FindFirstChild('Settings').Text=='Settings')
 local home=body:FindFirstChild('Home')
-assert(home:FindFirstChild('AvatarPreview').ClassName=='ViewportFrame')
-assert(home:FindFirstChild('AvatarStatus').Text=='アバターを読み込み中…')
+assert(home:FindFirstChild('AvatarPreview').ClassName=='ImageLabel')
+assert(home:FindFirstChild('AvatarStatus').Text=='Loading headshot...')
 pendingTasks[1]()
-assert(avatar.pivoted and avatar.Parent.Name=='AvatarWorld')
-assert(home:FindFirstChild('AvatarStatus').Text=='あなたのRobloxアバター')
+assert(home:FindFirstChild('AvatarPreview').Image=='rbxthumb://test-headshot')
+assert(home:FindFirstChild('AvatarStatus').Text=='Your Roblox headshot')
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
+local flySection=body:FindFirstChild('Combat'):FindFirstChild('FlySection')
+local flyButton=flySection:FindFirstChild('Enabled')
+local flyOptions=flySection:FindFirstChild('FeatureOptions')
+assert(not flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▶')
+flyButton.MouseButton2Click:Fire()
+assert(flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▼')
+assert(flySection:FindFirstChild('OptionsHint').Position.Y.Offset==194)
+local speed=flyOptions:FindFirstChild('Speed'):FindFirstChild('Value')
+speed.Text='120'; speed.FocusLost:Fire()
+flyButton.Activated:Fire(); render:Fire(1/60)
+-- Enabled before spawn remains enabled and waits for a character.
+local firstChar,firstRoot,firstHum=character(); player.Character=firstChar
+keys.W=true; keys.D=true; render:Fire(1/60)
+local velocity=firstRoot:FindFirstChild('OLOFlyVelocity')
+assert(velocity and math.abs(velocity.VectorVelocity.Magnitude-120)<0.001)
+assert(firstHum.PlatformStand and not firstHum.AutoRotate)
+render:Fire(1/60); assert(firstRoot:FindFirstChild('OLOFlyVelocity')==velocity)
+typing={}; render:Fire(1/60); assert(velocity.VectorVelocity.Magnitude==0)
+typing=nil; inputService.WindowFocusReleased:Fire(); render:Fire(1/60)
+assert(velocity.VectorVelocity.Magnitude==0)
+inputService.WindowFocused:Fire(); keys={Space=true}; render:Fire(1/60)
+assert(velocity.VectorVelocity.Y==120)
+keys={LeftControl=true}; render:Fire(1/60); assert(velocity.VectorVelocity.Y==-120)
+speed.Text='nan'; speed.FocusLost:Fire(); assert(speed.Text=='120')
+speed.Text='9999'; speed.FocusLost:Fire(); render:Fire(1/60)
+assert(speed.Text=='300' and velocity.VectorVelocity.Y==-300)
+speed.Text='0'; speed.FocusLost:Fire(); assert(speed.Text=='1')
+speed.Text='120'; speed.FocusLost:Fire()
+firstHum.Health=0; render:Fire(1/60)
+assert(velocity.destroyed and firstHum.AutoRotate and not firstHum.PlatformStand)
+local nextChar,nextRoot,nextHum=character(); player.Character=nextChar
+keys={W=true}; render:Fire(1/60)
+assert(nextRoot:FindFirstChild('OLOFlyVelocity'))
+local savedCamera=workspace.CurrentCamera; workspace.CurrentCamera=nil; render:Fire(1/60)
+assert(nextHum.AutoRotate and not nextRoot:FindFirstChild('OLOFlyVelocity'))
+workspace.CurrentCamera=savedCamera; render:Fire(1/60)
+assert(nextRoot:FindFirstChild('OLOFlyVelocity'))
+player.CharacterRemoving:Fire(); player.Character=nil
+assert(nextHum.AutoRotate and not nextHum.PlatformStand)
+player.Character,firstRoot,firstHum=character(); render:Fire(1/60)
+flyButton.Activated:Fire()
+assert(firstHum.AutoRotate and not firstHum.PlatformStand and not firstRoot:FindFirstChild('OLOFlyVelocity'))
+assert(requests==0 and not Config.Silent.Enabled)
+local hudSection=body:FindFirstChild('Visuals'):FindFirstChild('HUDSection')
+local hudButton=hudSection:FindFirstChild('Enabled')
+local hudOptions=hudSection:FindFirstChild('FeatureOptions')
+local hud=gui:FindFirstChild('HUD')
+assert(not hud.Visible and not hudOptions.Visible)
+hudButton.MouseButton2Click:Fire(); assert(hudOptions.Visible and not hud.Visible)
+hudButton.Activated:Fire(); render:Fire(0.5)
+assert(hud.Visible and hud:FindFirstChild('FPS').Text=='FPS: 2')
+assert(hud:FindFirstChild('Ping').Text=='Ping: 42 ms')
+assert(hud.Position.X.Offset==1608 and hud.Position.Y.Offset==12)
+for _,key in ipairs({'FPS','Ping','PlayerList'}) do
+ hudOptions:FindFirstChild(key).Activated:Fire(); assert(not hud:FindFirstChild(key).Visible)
+ hudOptions:FindFirstChild(key).Activated:Fire(); assert(hud:FindFirstChild(key).Visible)
+end
+local visitor={Name='Visitor',DisplayName='Guest'}
+table.insert(roster,visitor); playerService.PlayerAdded:Fire(visitor)
+assert(string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'Guest (@Visitor)',1,true))
+roster={player}; playerService.PlayerRemoving:Fire(visitor)
+assert(not string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'Visitor',1,true))
+pingFail=true; render:Fire(0.5); assert(hud:FindFirstChild('Ping').Text=='Ping: unavailable'); pingFail=false
+hudOptions:FindFirstChild('FPS').Activated:Fire()
+assert(hud:FindFirstChild('Ping').Position.Y.Offset==40)
+assert(requests==0 and not Config.Silent.Enabled and not Config.ESP.Enabled)
 local visualOptions=visual:FindFirstChild('FeatureOptions')
 local combatOptions=combatPage:FindFirstChild('FeatureOptions')
 assert(not visualOptions.Visible and not combatOptions.Visible)
@@ -395,10 +479,10 @@ assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=
 assert(requests==0 and not Config.Silent.Enabled)
 gui:FindFirstChild('ToggleOLO').Activated:Fire()
 tabs:FindFirstChild('Visuals').Activated:Fire()
-assert(panel.Visible and visual.Visible and not combatPage.Visible)
+assert(panel.Visible and body:FindFirstChild('Visuals').Visible and not body:FindFirstChild('Combat').Visible)
 if '${first}'=='Combat' then combatPage:FindFirstChild('enabled').Activated:Fire() end
 visual:FindFirstChild('Enabled').Activated:Fire()
-render:Fire()
+render:Fire(1/60)
 assert(Config.ESP.Enabled and requests==1)
 assert(Config.Silent.Enabled==('${first}'=='Combat'))
 for _,key in ipairs({'Highlights','HealthBar','Skeleton','Tracers','Arrows','TeamCheck',
@@ -411,7 +495,7 @@ for _,expected in ipairs({'2D','Off','Corner'}) do
  visualOptions:FindFirstChild('Box').Activated:Fire(); assert(Config.ESP.Box==expected)
 end
 local distance=visualOptions:FindFirstChild('MaxDistance'):FindFirstChild('Value')
-distance.focused=true; distance.Text='1750'; render:Fire(); assert(distance.Text=='1750')
+distance.focused=true; distance.Text='1750'; render:Fire(1/60); assert(distance.Text=='1750')
 distance.focused=false; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==1750)
 distance.Text='bad'; distance.FocusLost:Fire(); assert(distance.Text=='1750')
 distance.Text='99999'; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==20000)
@@ -448,7 +532,7 @@ panel.Position=UDim2.fromOffset(100,120)
 local launcher=gui:FindFirstChild('ToggleOLO')
 launcher.Position=UDim2.fromOffset(12,12)
 saveConfig.Activated:Fire()
-assert(stored['OLO-config-12345.json'] and string.find(configStatus.Text,'ファイルに保存',1,true))
+assert(stored['OLO-config-12345.json'] and string.find(configStatus.Text,'saved to file',1,true))
 Config.Silent.Enabled=false; Config.Silent.Prediction=true; Config.Silent.Mode='Always'
 Config.ESP.Enabled=false; Config.ESP.Box='Off'; Config.ESP.MaxDistance=500
 panel.Position=UDim2.fromOffset(0,0)
@@ -459,7 +543,7 @@ assert(panel.Position.X.Offset==100 and panel.Position.Y.Offset==120)
 -- Malformed/account-mismatched files leave the current settings untouched.
 local savedText=stored['OLO-config-12345.json']
 stored['OLO-config-12345.json']='broken'
-loadConfig.Activated:Fire(); assert(not string.find(configStatus.Text,'読み込みました',1,true))
+loadConfig.Activated:Fire(); assert(not string.find(configStatus.Text,'Configuration loaded.',1,true))
 assert(Config.ESP.MaxDistance==3250)
 encodedValues[tonumber(savedText)].userId=999
 stored['OLO-config-12345.json']=savedText
@@ -469,7 +553,7 @@ encodedValues[tonumber(savedText)].userId=12345
 shared.writefile=function() error('disk full') end
 saveConfig.Activated:Fire(); assert(string.find(configStatus.Text,'disk full',1,true))
 shared.writefile=nil; shared.readfile=nil
-saveConfig.Activated:Fire(); assert(string.find(configStatus.Text,'セッション内',1,true))
+saveConfig.Activated:Fire(); assert(string.find(configStatus.Text,'this session',1,true))
 Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
 local handle=panel:FindFirstChild('Header'):FindFirstChild('DragHandle')
@@ -479,6 +563,27 @@ local function dragFrom(handle,x,y,toX,toY)
  inputService.InputChanged:Fire(mouse('MouseMovement',toX,toY))
  inputService.InputEnded:Fire(mouse('MouseButton1',toX,toY))
 end
+-- HUD remains draggable while the main window is closed and its position is restored.
+local oldHUDX=hud.Position.X.Offset
+panel.Visible=false
+dragFrom(hud:FindFirstChild('DragHandle'),0,0,-200,50)
+assert(hud.Position.X.Offset==oldHUDX-200 and hud.Position.Y.Offset==62)
+saveConfig.Activated:Fire()
+hudButton.Activated:Fire(); hudOptions:FindFirstChild('FPS').Activated:Fire()
+speed.Text='200'; speed.FocusLost:Fire()
+hud.Position=UDim2.fromOffset(0,0)
+loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(hud.Visible and not hud:FindFirstChild('FPS').Visible and speed.Text=='120')
+assert(hud.Position.X.Offset==oldHUDX-200 and hud.Position.Y.Offset==62)
+-- Invalid added options must reject the entire load before runtime settings change.
+local currentText=shared.__OLOConfigs['OLO-config-12345.json']
+encodedValues[tonumber(currentText)].features.Fly.Speed=0/0
+Config.ESP.MaxDistance=500
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+encodedValues[tonumber(currentText)].features.Fly.Speed=120
+-- Old schema-1 files without Fly/HUD fields remain loadable.
+encodedValues[tonumber(currentText)].features=nil; encodedValues[tonumber(currentText)].hud=nil
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
 local visible=panel.Visible
 -- Dragging the launcher must not toggle the window on release.
 dragFrom(launcher,20,20,120,100)
@@ -500,15 +605,23 @@ handle.InputBegan:Fire(mouse('MouseButton1',0,0))
 inputService.WindowFocusReleased:Fire()
 local saved=panel.Position
 inputService.InputChanged:Fire(mouse('MouseMovement',10,10)); assert(panel.Position==saved)
-gui:Destroy(); assert(not alive)
+flyButton.Activated:Fire(); render:Fire(1/60)
+saveConfig.Activated:Fire(); flyButton.Activated:Fire(); render:Fire(1/60)
+assert(firstHum.AutoRotate)
+loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(not firstHum.AutoRotate and firstRoot:FindFirstChild('OLOFlyVelocity'))
+saved=panel.Position
+gui:Destroy(); assert(not alive and firstHum.AutoRotate and not firstRoot:FindFirstChild('OLOFlyVelocity'))
 inputService.InputChanged:Fire(mouse('MouseMovement',100,100)); assert(panel.Position==saved)
--- Avatar fetch failures remain a visible message, and late completions clean up.
+-- Thumbnail failures stay visible; a late completion never updates a destroyed GUI.
 avatarFail=true; runMain(); pendingTasks[2]()
 local second=playerGui:FindFirstChild('OLO')
-assert(string.find(second:FindFirstChild('Window'):FindFirstChild('Content'):FindFirstChild('Home'):FindFirstChild('AvatarStatus').Text,'取得できません',1,true))
+assert(string.find(second:FindFirstChild('Window'):FindFirstChild('Content'):FindFirstChild('Home'):FindFirstChild('AvatarStatus').Text,'unavailable',1,true))
 avatarFail=false; runMain()
-local third=playerGui:FindFirstChild('OLO'); third:Destroy(); pendingTasks[3]()
-assert(avatar.destroyed)
+local third=playerGui:FindFirstChild('OLO')
+local thirdPortrait=third:FindFirstChild('Window'):FindFirstChild('Content'):FindFirstChild('Home'):FindFirstChild('AvatarPreview')
+third:Destroy(); pendingTasks[3]()
+assert(thirdPortrait.Image=='')
 return true
 `);
   });
@@ -517,6 +630,11 @@ return true
 async function checkLuau(name, source) {
   const vm = await LuauState.createAsync();
   try { assert.deepEqual(await vm.loadstring(source, name, true)(), [true]); }
+  catch (error) {
+    const line = Number(error.message.match(/\]:(\d+):/)?.[1]);
+    if (line) console.error(`${name}:${line}: ${source.split('\n')[line - 1]}`);
+    throw error;
+  }
   finally { vm.destroy(); }
 }
 

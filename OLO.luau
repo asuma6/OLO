@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.14"
+local VERSION = "v0.0.15"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -100,7 +100,7 @@ local function mount(playerGui, iconId)
 		local dx, dy = input.Position.X - drag.x, input.Position.Y - drag.y
 		if not drag.moved and dx * dx + dy * dy < 25 then return end
 		drag.moved = true
-		if drag.target == launcher then suppressLauncher = true else panelMoved = true end
+		if drag.target == launcher then suppressLauncher = true elseif drag.target == panel then panelMoved = true end
 		clampPosition(drag.target, drag.left + dx, drag.top + dy)
 	end
 	bindDrag(launcher, launcher)
@@ -147,7 +147,7 @@ local function mount(playerGui, iconId)
 	local combatError
 	local visualStatus
 	local visualControls = {}
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/842dc5ace9c0a034a6720c84aa2d793bed44a88c/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/ec44841b0863f344a7aff75c58ad7dd0d55e3c43/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -206,33 +206,25 @@ local function mount(playerGui, iconId)
 			aim.prediction = status.Prediction
 			aim.active = status.Active
 			if aimStatus then
-				local reasons = {
-					Ready = "準備完了", Disabled = "無効", Stopped = "停止中", Typing = "文字入力中",
-					["Window unfocused"] = "ウィンドウ非アクティブ", ["Update error"] = "更新エラー",
-					["No Weapon"] = "武器未装備", ["No eligible target"] = "対象なし",
-					["F skill"] = "Fスキル使用中", ["F skill holding"] = "Fスキル保持中",
-					["Movement/skill bypass"] = "移動・スキルによる一時停止", ["Excluded action"] = "対象外の操作",
-				}
-				local tools = {None = "なし", Gun = "銃", Sword = "剣", Melee = "格闘", Fruit = "フルーツ"}
-				local detail = status.LastError and ("最終エラー: " .. tostring(status.LastError):sub(1, 96))
-					or ("フック: " .. tostring(status.FunctionHooks or 0) .. " | エラー: " .. tostring(status.ErrorCount or 0))
-				aimStatus.Text = "対象: " .. (status.Target == "None" and "なし" or status.Target)
-					.. " | 動作: " .. (status.Active and "有効" or "待機")
-					.. "\n状態: " .. (reasons[status.Reason] or status.ReasonText or status.Reason or "不明")
-					.. "\n武器: " .. (tools[status.Tool] or status.Tool) .. " | マウス: " .. (status.ModuleMouse and "接続済み" or "未接続")
+				local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
+					or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
+				aimStatus.Text = "Target: " .. tostring(status.Target)
+					.. " | Active: " .. (status.Active and "ON" or "Standby")
+					.. "\nState: " .. (status.ReasonText or status.Reason or "Unknown")
+					.. "\nTool: " .. tostring(status.Tool) .. " | Mouse: " .. (status.ModuleMouse and "Connected" or "Disconnected")
 					.. "\n" .. detail
 			end
 		end
 		if not combat and aimStatus then
-			aimStatus.Text = loading and "機能を読み込み中…"
-				or combatError and ("読み込み失敗: " .. combatError)
-				or "照準補正を有効にすると開始します。"
+			aimStatus.Text = loading and "Loading runtime..."
+				or combatError and ("Load failed: " .. combatError)
+				or "Enable Silent Aim to start."
 		end
 		if visualStatus then
-			visualStatus.Text = loading and "プレイヤーESPを読み込み中…"
-				or combatError and ("読み込み失敗: " .. combatError)
-				or combat and (combat.GetESPSettings().Enabled and "プレイヤーESP: 有効" or "プレイヤーESP: 無効")
-				or "プレイヤーESP: 無効。有効にすると開始します。"
+			visualStatus.Text = loading and "Loading Player ESP..."
+				or combatError and ("Load failed: " .. combatError)
+				or combat and (combat.GetESPSettings().Enabled and "Player ESP: ON" or "Player ESP: OFF")
+				or "Player ESP: OFF. Enable to start."
 		end
 		for _, sync in ipairs(visualControls) do sync() end
 	end))
@@ -275,8 +267,7 @@ local function mount(playerGui, iconId)
 		local function sync()
 			if key == "MaxDistance" and status:IsFocused() then return end
 			local value = current()
-			local names = {Corner = "コーナー", ["2D"] = "2D", Off = "非表示"}
-			status.Text = type(value) == "boolean" and (value and "有効" or "無効") or names[value] or tostring(value)
+			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
 			status.TextColor3 = value ~= false and value ~= "Off" and accent or muted
 		end
 		sync()
@@ -322,7 +313,7 @@ local function mount(playerGui, iconId)
 		else
 			create("UIPadding", button, {PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 24)})
 		end
-		local hint = label(page, title .. "を右クリックすると、オプションを開閉できます。", y, 48, 14, muted, false)
+		local hint = label(page, "Right-click " .. title .. " to show or hide options.", y, 48, 14, muted, false)
 		hint.Name = "OptionsHint"
 		local function resize()
 			arrow.Text = options.Visible and "▼" or "▶"
@@ -339,6 +330,186 @@ local function mount(playerGui, iconId)
 		return options
 	end
 
+	-- Local movement and HUD do not load or enable the combat runtime.
+	local players = game:GetService("Players")
+	local localSettings = {Fly = {Enabled = false, Speed = 60},
+		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true}}
+	local flight, flightError
+	local focused = true
+	local function stopFlight()
+		if not flight then return end
+		local old = flight
+		flight = nil
+		old.velocity:Destroy(); old.orientation:Destroy(); old.attachment:Destroy()
+		if old.root.Parent then old.root.AssemblyLinearVelocity = Vector3.zero end
+		if old.humanoid.Parent then
+			old.humanoid.AutoRotate = old.autoRotate
+			old.humanoid.PlatformStand = old.platformStand
+			if not old.platformStand and old.humanoid.Health > 0 then
+				old.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+	end
+	local function updateFlight()
+		local character = players.LocalPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local camera = workspace.CurrentCamera
+		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not localSettings.Fly.Enabled
+			or not humanoid or humanoid.Health <= 0 or not camera) then stopFlight() end
+		if not localSettings.Fly.Enabled or not root or not humanoid or humanoid.Health <= 0 or not camera then return end
+		if not flight then
+			-- Track every object before setting properties so a failed setup is also cleaned up.
+			flight = {root = root, humanoid = humanoid, autoRotate = humanoid.AutoRotate,
+				platformStand = humanoid.PlatformStand, attachment = Instance.new("Attachment"),
+				velocity = Instance.new("LinearVelocity"), orientation = Instance.new("AlignOrientation")}
+			flight.attachment.Name = "OLOFlyAttachment"; flight.attachment.Parent = root
+			local velocity, orientation = flight.velocity, flight.orientation
+			velocity.Name = "OLOFlyVelocity"; velocity.Attachment0 = flight.attachment
+			velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+			velocity.MaxForce = math.huge; velocity.VectorVelocity = Vector3.zero; velocity.Parent = root
+			orientation.Name = "OLOFlyOrientation"; orientation.Attachment0 = flight.attachment
+			orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+			orientation.MaxTorque = math.huge; orientation.Responsiveness = 25; orientation.Parent = root
+			humanoid.AutoRotate = false; humanoid.PlatformStand = true
+		end
+		local direction = Vector3.zero
+		if focused and not inputService:GetFocusedTextBox() then
+			local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
+			direction = camera.CFrame.LookVector * (down(Enum.KeyCode.W) - down(Enum.KeyCode.S))
+				+ camera.CFrame.RightVector * (down(Enum.KeyCode.D) - down(Enum.KeyCode.A))
+				+ Vector3.yAxis * (down(Enum.KeyCode.Space) - down(Enum.KeyCode.LeftControl))
+		end
+		if direction.Magnitude > 1 then direction = direction.Unit end
+		flight.velocity.VectorVelocity = direction * localSettings.Fly.Speed
+		flight.orientation.CFrame = camera.CFrame.Rotation
+	end
+	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
+		focused = false
+		if flight then flight.velocity.VectorVelocity = Vector3.zero end
+	end))
+	table.insert(aimConnections, inputService.WindowFocused:Connect(function() focused = true end))
+	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(stopFlight))
+	gui.Destroying:Connect(stopFlight)
+
+	local hud = create("Frame", gui, {Name = "HUD", Visible = false, Active = true,
+		BackgroundColor3 = background, BorderSizePixel = 0, Size = UDim2.fromOffset(300, 388),
+		Position = UDim2.fromOffset(0, 12)})
+	finish(hud, 10)
+	local hudHeader = create("TextButton", hud, {Name = "DragHandle", Text = "OLO / HUD  •  Drag to move",
+		Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = accent, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 36), Active = true, AutoButtonColor = false})
+	bindDrag(hudHeader, hud)
+	local fpsLabel = label(hud, "FPS: --", 40, 28, 16, white, false); fpsLabel.Name = "FPS"
+	local pingLabel = label(hud, "Ping: --", 70, 28, 16, white, false); pingLabel.Name = "Ping"
+	local list = create("ScrollingFrame", hud, {Name = "PlayerList", BackgroundTransparency = 1,
+		BorderSizePixel = 0, Position = UDim2.fromOffset(10, 104), Size = UDim2.new(1, -20, 0, 270),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3,
+		ScrollBarImageColor3 = accent})
+	local listLabel = label(list, "", 0, 0, 14, white, false)
+	listLabel.AutomaticSize = Enum.AutomaticSize.Y
+	listLabel.TextYAlignment = Enum.TextYAlignment.Top
+	local hudMoved = false
+	local function layoutHUD()
+		local view = gui.AbsoluteSize
+		hud.Size = UDim2.fromOffset(math.min(300, math.max(1, view.X - 24)), math.min(388, math.max(1, view.Y - 24)))
+		if not hudMoved then hud.Position = UDim2.fromOffset(math.max(0, view.X - hud.AbsoluteSize.X - 12), 12) end
+		clampPosition(hud, hud.Position.X.Offset, hud.Position.Y.Offset)
+	end
+	-- HUD dragging is independent of whether the main window was moved.
+	table.insert(dragConnections, hudHeader.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then hudMoved = true end
+	end))
+	table.insert(aimConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHUD))
+	local function refreshHUD()
+		local state = localSettings.HUD
+		hud.Visible = state.Enabled
+		fpsLabel.Visible = state.FPS; pingLabel.Visible = state.Ping; list.Visible = state.PlayerList
+		local y = 40
+		for _, item in ipairs({fpsLabel, pingLabel}) do
+			if item.Visible then item.Position = UDim2.fromOffset(10, y); y += 30 end
+		end
+		list.Position = UDim2.fromOffset(10, y)
+		list.Size = UDim2.new(1, -20, 1, -y - 12)
+		if not state.Enabled or not state.PlayerList then return end
+		local roster = players:GetPlayers()
+		table.sort(roster, function(a, b) return a.Name:lower() < b.Name:lower() end)
+		local lines = {"Players (" .. tostring(#roster) .. ")"}
+		for _, player in ipairs(roster) do
+			table.insert(lines, player.DisplayName .. " (@" .. player.Name .. ")")
+		end
+		listLabel.Text = table.concat(lines, "\n")
+	end
+	table.insert(aimConnections, players.PlayerAdded:Connect(refreshHUD))
+	table.insert(aimConnections, players.PlayerRemoving:Connect(function(leaving)
+		-- PlayerRemoving fires before GetPlayers drops the departing player.
+		task.defer(function() if aim.alive then refreshHUD() end end)
+	end))
+	local elapsed, frames = 0, 0
+	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+		local ok, reason = pcall(updateFlight)
+		if not ok then
+			localSettings.Fly.Enabled = false; flightError = tostring(reason); stopFlight()
+		end
+		if not localSettings.HUD.Enabled then elapsed = 0; frames = 0; return end
+		elapsed += dt; frames += 1
+		if elapsed < 0.5 then return end
+		if localSettings.HUD.FPS then fpsLabel.Text = "FPS: " .. tostring(math.floor(frames / elapsed + 0.5)) end
+		if localSettings.HUD.Ping then
+			local measured, value = pcall(function()
+				return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+			end)
+			pingLabel.Text = measured and type(value) == "number" and value == value and value >= 0 and value < math.huge
+				and ("Ping: " .. tostring(math.floor(value + 0.5)) .. " ms") or "Ping: unavailable"
+		end
+		refreshHUD(); elapsed = 0; frames = 0
+	end))
+	layoutHUD()
+	local function localOption(page, title, group, key, y)
+		local button = create("TextButton", page, {Name = key, Text = "", BackgroundColor3 = background,
+			BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+			Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = white})
+		finish(button, 6)
+		local caption = label(button, title, 0, 38, 14, white, false)
+		caption.Position = UDim2.fromOffset(10, 0); caption.Size = UDim2.new(0.65, -10, 0, 38)
+		local value = key == "Speed" and create("TextBox", button, {Name = "Value", TextSize = 14,
+			Font = Enum.Font.GothamBold, TextColor3 = accent, BackgroundTransparency = 1, ClearTextOnFocus = false})
+			or label(button, "", 0, 38, 14, accent, true)
+		value.Position = UDim2.fromScale(0.65, 0); value.Size = UDim2.new(0.35, -10, 0, 38)
+		value.TextXAlignment = Enum.TextXAlignment.Right
+		local function sync()
+			if key == "Speed" and value:IsFocused() then return end
+			local current = localSettings[group][key]
+			value.Text = type(current) == "boolean" and (current and "ON" or "OFF") or tostring(current)
+		end
+		table.insert(visualControls, sync); sync()
+		if key == "Speed" then
+			value.FocusLost:Connect(function()
+				local number = tonumber(value.Text)
+				if number and number == number and math.abs(number) < math.huge then
+					localSettings.Fly.Speed = math.clamp(math.floor(number + 0.5), 1, 300)
+				end
+				sync()
+			end)
+		else
+			button.Activated:Connect(function()
+				localSettings[group][key] = not localSettings[group][key]
+				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
+				if group == "HUD" then refreshHUD() end
+				sync()
+			end)
+		end
+		return button
+	end
+	local function featureSection(page, name, order)
+		return create("Frame", page, {Name = name, BackgroundTransparency = 1,
+			LayoutOrder = order, Size = UDim2.new(1, -6, 0, 0)})
+	end
+	local function featureStack(page)
+		page.AutomaticSize = Enum.AutomaticSize.Y; page.Size = UDim2.new(1, -6, 0, 0)
+		create("UIListLayout", page, {Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder})
+	end
+
 	-- Account-scoped configuration. A session copy remains available without filesystem APIs.
 	local localPlayer = game:GetService("Players").LocalPlayer
 	local httpService = game:GetService("HttpService")
@@ -351,21 +522,30 @@ local function mount(playerGui, iconId)
 		return type(value) == "table" and type(value.x) == "number" and type(value.y) == "number"
 			and value.x == value.x and value.y == value.y and math.abs(value.x) < 100000 and math.abs(value.y) < 100000
 	end
+	local function validLocalSettings(value)
+		if type(value) ~= "table" or type(value.Fly) ~= "table" or type(value.HUD) ~= "table" then return false end
+		if type(value.Fly.Enabled) ~= "boolean" or type(value.Fly.Speed) ~= "number"
+			or value.Fly.Speed ~= value.Fly.Speed or value.Fly.Speed < 1 or value.Fly.Speed > 300 then return false end
+		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
+			if type(value.HUD[key]) ~= "boolean" then return false end
+		end
+		return true
+	end
 	local function configAction(save)
-		if configBusy then return false, "処理中です。しばらくお待ちください。" end
+		if configBusy then return false, "Busy. Please wait." end
 		configBusy = true
 		local ok, message = pcall(function()
 			local writer = env.writefile or writefile
 			local reader = env.readfile or readfile
 			env.__OLOConfigs = env.__OLOConfigs or {}
 			if save then
-				if not ensureRuntime() then error("機能を読み込めません。通信状態を確認してください。") end
+				if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
 				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(),
-					window = positionOf(panel), icon = positionOf(launcher)}
+					window = positionOf(panel), icon = positionOf(launcher), hud = positionOf(hud), features = localSettings}
 				local encoded = httpService:JSONEncode(data)
 				if type(writer) == "function" then writer(configPath, encoded) end
 				env.__OLOConfigs[configPath] = encoded
-				return type(writer) == "function" and "設定をファイルに保存しました。" or "このセッション内に保存しました（ファイル保存は未対応）。"
+				return type(writer) == "function" and "Configuration saved to file." or "Saved for this session (filesystem unavailable)."
 			end
 			local encoded
 			if type(reader) == "function" then
@@ -373,113 +553,97 @@ local function mount(playerGui, iconId)
 				if readOK then encoded = result end
 			end
 			encoded = encoded or env.__OLOConfigs[configPath]
-			if not encoded then error("保存済みの設定がありません。先に保存してください。") end
+			if not encoded then error("No saved configuration. Save one first.") end
 			local data = httpService:JSONDecode(encoded)
 			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
-				or not validPosition(data.window) or not validPosition(data.icon) then
-				error("設定ファイルの形式またはアカウントが一致しません。")
+				or not validPosition(data.window) or not validPosition(data.icon)
+				or (data.hud ~= nil and not validPosition(data.hud))
+				or (data.features ~= nil and not validLocalSettings(data.features)) then
+				error("Invalid configuration format or account mismatch.")
 			end
-			if not ensureRuntime() then error("機能を読み込めません。通信状態を確認してください。") end
+			if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
 			local applied, reason = combat.ImportConfig(data.runtime)
-			if not applied then error("設定を読み込めません: " .. tostring(reason)) end
+			if not applied then error("Cannot load configuration: " .. tostring(reason)) end
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
+			if data.features then
+				stopFlight(); localSettings = data.features; flightError = nil
+			end
 			panelMoved = true
 			clampPosition(panel, data.window.x, data.window.y)
 			clampPosition(launcher, data.icon.x, data.icon.y)
+			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
+			refreshHUD()
 			for _, sync in ipairs(visualControls) do sync() end
-			return "設定を読み込みました。"
+			return "Configuration loaded."
 		end)
 		configBusy = false
 		return ok, tostring(message)
 	end
 
 	local function buildHome(page)
-		label(page, "ようこそ、" .. localPlayer.DisplayName, 4, 36, 24, white, true)
+		label(page, "Welcome, " .. localPlayer.DisplayName, 4, 36, 24, white, true)
 		label(page, "@" .. localPlayer.Name, 44, 28, 17, accent, false)
-		label(page, "ユーザーID: " .. tostring(localPlayer.UserId), 80, 28, 16, muted, false)
-		label(page, "アカウント作成から: " .. tostring(localPlayer.AccountAge) .. "日", 112, 28, 16, muted, false)
-		label(page, "メンバーシップ: " .. (localPlayer.MembershipType == Enum.MembershipType.Premium and "プレミアム" or "通常"), 144, 28, 16, muted, false)
-		local viewport = create("ViewportFrame", page, {
-			Name = "AvatarPreview", Position = UDim2.fromOffset(0, 188), Size = UDim2.new(1, 0, 0, 300),
-			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0,
-			Ambient = Color3.fromRGB(190, 210, 204), LightColor = Color3.fromRGB(240, 255, 250),
-			LightDirection = Vector3.new(-1, -1, -1),
-		})
-		finish(viewport, 12)
-		local avatarStatus = label(page, "アバターを読み込み中…", 496, 32, 14, muted, false)
-		avatarStatus.Name = "AvatarStatus"
-		local avatarAlive = true
-		local avatarModel
-		local world = create("WorldModel", viewport, {Name = "AvatarWorld"})
-		local camera = create("Camera", viewport, {Name = "AvatarCamera", FieldOfView = 35})
-		viewport.CurrentCamera = camera
-		local function fitAvatar()
-			if not avatarModel or not avatarAlive then return end
-			local bounds, size = avatarModel:GetBoundingBox()
-			local aspect = math.max(0.1, viewport.AbsoluteSize.X / math.max(1, viewport.AbsoluteSize.Y))
-			local distance = math.max(size.Y, size.X / aspect) * 0.6 / math.tan(math.rad(camera.FieldOfView / 2)) + size.Z / 2
-			camera.CFrame = CFrame.lookAt(bounds.Position + Vector3.new(0, size.Y * 0.05, -distance), bounds.Position)
-		end
-		local resizeAvatar = viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitAvatar)
-		gui.Destroying:Connect(function() avatarAlive = false; resizeAvatar:Disconnect() end)
+		label(page, "User ID: " .. tostring(localPlayer.UserId), 80, 28, 16, muted, false)
+		label(page, "Account age: " .. tostring(localPlayer.AccountAge) .. " days", 112, 28, 16, muted, false)
+		label(page, "Membership: " .. (localPlayer.MembershipType == Enum.MembershipType.Premium and "Premium" or "Standard"), 144, 28, 16, muted, false)
+		local portrait = create("ImageLabel", page, {Name = "AvatarPreview", Image = "",
+			Position = UDim2.fromOffset(0, 188), Size = UDim2.fromOffset(240, 240),
+			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit})
+		finish(portrait, 12)
+		local status = label(page, "Loading headshot...", 440, 48, 14, muted, false)
+		status.Name = "AvatarStatus"
+		local alive = true
+		gui.Destroying:Connect(function() alive = false end)
 		task.spawn(function()
-			local players = game:GetService("Players")
-			local ok, model = pcall(function() return players:CreateHumanoidModelFromUserIdAsync(localPlayer.UserId) end)
-			if not ok then
-				ok, model = pcall(function() return players:CreateHumanoidModelFromUserId(localPlayer.UserId) end)
-			end
-			if not avatarAlive then if ok and model then model:Destroy() end; return end
-			if not ok or not model then avatarStatus.Text = "アバターを取得できませんでした。再起動時に再試行します。"; return end
-			local mounted = pcall(function()
-				for _, part in ipairs(model:GetDescendants()) do
-					if part:IsA("Script") or part:IsA("LocalScript") then part:Destroy()
-					elseif part:IsA("BasePart") then part.Anchored = true; part.CanCollide = false end
+			for attempt = 1, 3 do
+				local ok, image, ready = pcall(function()
+					return players:GetUserThumbnailAsync(localPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+				end)
+				if not alive then return end
+				if ok and ready and type(image) == "string" and image ~= "" then
+					portrait.Image = image; status.Text = "Your Roblox headshot"; return
 				end
-				model:PivotTo(CFrame.new())
-				model.Parent = world
-				avatarModel = model
-				fitAvatar()
-			end)
-			if not mounted then
-				avatarModel = nil; model:Destroy()
-				avatarStatus.Text = "アバターを表示できませんでした。"
-				return
+				if attempt < 3 then task.wait(1); if not alive then return end end
 			end
-			avatarStatus.Text = "あなたのRobloxアバター"
+			status.Text = "Headshot unavailable. Reopen OLO to retry."
 		end)
 	end
 
 	local pages = {
-		{name = "Home", title = "ホーム", height = 540, build = buildHome},
-		{name = "Visuals", title = "表示", build = function(page)
-			label(page, "プレイヤーESP", 4, 28, 20, white, true)
-			visualStatus = label(page, "プレイヤーESP: 無効。有効にすると開始します。", 36, 48, 14, muted, false)
-			visualOption(page, "プレイヤーESP", "Enabled", 96, nil, false)
-			local details = featureOptions(page, page:FindFirstChild("Enabled"), 142, 700, "プレイヤーESP")
+		{name = "Home", title = "Home", height = 500, build = buildHome},
+		{name = "Visuals", title = "Visual", build = function(page)
+			featureStack(page)
+			local esp = featureSection(page, "ESPSection", 1)
+			label(esp, "Player ESP", 4, 28, 20, white, true)
+			visualStatus = label(esp, "Player ESP: OFF. Enable to start.", 36, 48, 14, muted, false)
+			visualOption(esp, "Player ESP", "Enabled", 96, nil, false)
+			local details = featureOptions(esp, esp:FindFirstChild("Enabled"), 142, 700, "Player ESP")
 			local options = {
-				{"ボックスの形", "Box", "Corner", {"Corner", "2D", "Off"}},
-				{"ハイライト", "Highlights", false},
-				{"体力バー", "HealthBar", true},
-				{"スケルトン", "Skeleton", false},
-				{"トレーサー", "Tracers", false},
-				{"画面外の矢印", "Arrows", true},
-				{"味方・同チームを非表示", "TeamCheck", false},
-				{"最大距離", "MaxDistance", 12000},
-				{"名前・レベル", "NameLevel", true},
-				{"体力の数値", "HealthText", true},
-				{"距離（m）", "Distance", true},
-				{"懸賞金・安全地帯・見聞色", "BountyStatus", true},
-				{"フルーツ・武器", "WeaponFruit", true},
-				{"安全地帯を表示", "ShowSafeZone", true},
+				{"Box Style", "Box", "Corner", {"Corner", "2D", "Off"}},
+				{"Chams Highlights", "Highlights", false}, {"Health Bar", "HealthBar", true},
+				{"Skeleton", "Skeleton", false}, {"Tracers", "Tracers", false},
+				{"Offscreen Arrows", "Arrows", true}, {"Hide Allies / Team", "TeamCheck", false},
+				{"Max Distance", "MaxDistance", 12000}, {"Name & Level", "NameLevel", true},
+				{"Health Text", "HealthText", true}, {"Distance (m)", "Distance", true},
+				{"Bounty / Safe / Ken", "BountyStatus", true}, {"Fruit / Tool", "WeaponFruit", true},
+				{"Show SafeZone", "ShowSafeZone", true},
 			}
 			for i, option in ipairs(options) do
 				visualOption(details, option[1], option[2], (i - 1) * 46, option[4], option[3])
 			end
-			label(details, "クリックで変更。最大距離は250〜20000を250刻みで入力できます。", 644, 48, 14, muted, false)
+			label(details, "Click to change. Max Distance: 250 to 20000, in steps of 250.", 644, 48, 14, muted, false)
+			local section = featureSection(page, "HUDSection", 2)
+			local enabled = localOption(section, "HUD", "HUD", "Enabled", 0)
+			local hudOptions = featureOptions(section, enabled, 46, 138, "HUD")
+			localOption(hudOptions, "FPS Counter", "HUD", "FPS", 0)
+			localOption(hudOptions, "Ping", "HUD", "Ping", 46)
+			localOption(hudOptions, "Player List", "HUD", "PlayerList", 92)
 		end},
-		{name = "Combat", title = "戦闘", build = function(page)
-			label(page, "戦闘", 0, 28, 20, white, true)
+		{name = "Combat", title = "Combat", build = function(page)
+			featureStack(page)
+			local section = featureSection(page, "AimSection", 1)
+			label(section, "Combat", 0, 28, 20, white, true)
 			local function toggle(parent, title, key, y)
 				local button = create("TextButton", parent, {
 					Name = key, Text = "", TextSize = 14,
@@ -489,17 +653,17 @@ local function mount(playerGui, iconId)
 				})
 				finish(button, 6)
 				table.insert(aimConnections, runService.RenderStepped:Connect(function()
-					button.Text = title .. (aim[key] and ": 有効" or ": 無効")
+					button.Text = title .. (aim[key] and ": ON" or ": OFF")
 					button.TextColor3 = aim[key] and accent or muted
 				end))
 				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
 				return button
 			end
-			local enabled = toggle(page, "照準補正", "enabled", 40)
-			local details = featureOptions(page, enabled, 86, 280, "照準補正")
-			toggle(details, "3D予測", "prediction", 0)
+			local enabled = toggle(section, "Silent Aim", "enabled", 40)
+			local details = featureOptions(section, enabled, 86, 280, "Silent Aim")
+			toggle(details, "3D Prediction", "prediction", 0)
 			local settings = create("TextButton", details, {
-				Name = "CombatSettings", Text = "戦闘の詳細設定", TextSize = 16,
+				Name = "CombatSettings", Text = "Combat Settings", TextSize = 16,
 				Font = Enum.Font.GothamMedium, TextColor3 = white,
 				BackgroundColor3 = background, BorderSizePixel = 0,
 				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 46),
@@ -508,16 +672,25 @@ local function mount(playerGui, iconId)
 			settings.Activated:Connect(function()
 				if ensureRuntime() then combat.ShowSettings() end
 			end)
-			aimStatus = label(details, "戦闘機能は未読み込みです。", 92, 96, 14, accent, false)
-			label(details, "詳細設定では対象・予測・キー割り当てを変更できます。プレイヤーESPは「表示」にあります。変更はすぐに反映されます。", 196, 76, 14, muted, false)
+			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
+			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
+			local fly = featureSection(page, "FlySection", 2)
+			local flyButton = localOption(fly, "Fly", "Fly", "Enabled", 0)
+			local flyOptions = featureOptions(fly, flyButton, 46, 148, "Fly")
+			localOption(flyOptions, "Speed (studs/s)", "Fly", "Speed", 0)
+			label(flyOptions, "WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s.", 46, 60, 14, muted, false)
+			local status = label(flyOptions, "", 110, 32, 14, muted, false)
+			table.insert(visualControls, function()
+				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
+			end)
 		end},
-		{name = "Settings", title = "設定", height = 340, build = function(page)
-			label(page, "設定の保存・読み込み", 4, 36, 24, white, true)
-			label(page, "言語: 日本語", 48, 28, 16, muted, false)
-			label(page, "表示・戦闘の全オプションと、ウィンドウ・アイコンの位置を保存します。読み込むと保存時の有効・無効も復元されます。", 88, 64, 16, muted, false)
-			local status = label(page, "保存先: " .. configPath, 224, 80, 14, muted, false)
+		{name = "Settings", title = "Settings", height = 340, build = function(page)
+			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
+			label(page, "Language: English", 48, 28, 16, muted, false)
+			label(page, "Save all feature options and positions, including Fly and HUD. Loading restores the saved ON/OFF states.", 88, 64, 16, muted, false)
+			local status = label(page, "File: " .. configPath, 224, 80, 14, muted, false)
 			status.Name = "ConfigStatus"
-			for index, spec in ipairs({{"SaveConfig", "設定を保存", true}, {"LoadConfig", "設定を読み込む", false}}) do
+			for index, spec in ipairs({{"SaveConfig", "Save Config", true}, {"LoadConfig", "Load Config", false}}) do
 				local button = create("TextButton", page, {
 					Name = spec[1], Text = spec[2], TextSize = 17, Font = Enum.Font.GothamMedium,
 					TextColor3 = spec[3] and accent or white, BackgroundColor3 = background,
@@ -527,7 +700,7 @@ local function mount(playerGui, iconId)
 				finish(button, 8)
 				button.Activated:Connect(function()
 					local ok, message = configAction(spec[3])
-					status.Text = message .. "\n保存先: " .. configPath
+					status.Text = message .. "\nFile: " .. configPath
 					status.TextColor3 = ok and accent or Color3.fromHex("FF9D9D")
 				end)
 			end
