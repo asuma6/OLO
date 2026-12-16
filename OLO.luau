@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.21"
+local VERSION = "v0.0.22"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -73,6 +73,8 @@ local function mount(playerGui, iconId)
 		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
 		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
 		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
+	["Wallpaper"]="壁紙", ["Wallpaper Image"]="壁紙画像", Opacity="透過率",
+	["Enter image URL or asset ID"]="画像URLまたはアセットIDを入力", ["Apply"]="適用", ["Clear"]="クリア",
 	}
 	local translate
 	translate = function(text)
@@ -181,6 +183,11 @@ local function mount(playerGui, iconId)
 	local panel = create("Frame", gui, {
 		Name = "Window", Visible = false, Active = true,
 		BackgroundColor3 = background, BorderSizePixel = 0,
+^Ilocal wallpaper = create("ImageLabel", panel, {Name = "Wallpaper", Image = "", BackgroundTransparency = 1, BorderSizePixel = 0, ScaleType = Enum.ScaleType.Stretch, Visible = false, Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0), ZIndex = 0})
+^Itable.insert(visualControls, function()$
+^I^Iwallpaper.Visible = localSettings.Wallpaper.Enabled and localSettings.Wallpaper.Image ~= ""$
+^I^Iwallpaper.ImageTransparency = 1 - localSettings.Wallpaper.Opacity$
+^Iend)
 	})
 	finish(panel, 16)
 	local panelMoved = false
@@ -472,8 +479,8 @@ local function mount(playerGui, iconId)
 	-- Local movement and HUD do not load or enable the combat runtime.
 	local players = game:GetService("Players")
 	local localSettings = {Fly = {Enabled = false, Speed = 60},
-		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true}}
-
+		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true},
+		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
 	local flight, flightError
 	local function stopFlight()
@@ -716,6 +723,7 @@ local function mount(playerGui, iconId)
 			or value.Fly.Speed ~= value.Fly.Speed or value.Fly.Speed < 1 or value.Fly.Speed > 300 then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
+^I^Iif type(value.Wallpaper) ~= "table" or type(value.Wallpaper.Enabled) ~= "boolean" or type(value.Wallpaper.Image) ~= "string" or type(value.Wallpaper.Opacity) ~= "number" then return false end
 		end
 		return true
 	end
@@ -861,7 +869,7 @@ local function mount(playerGui, iconId)
 			end)
 		end,
 		},
-		{name = "Settings", title = "Settings", height = 340, build = function(page)
+		{name = "Settings", title = "Settings", height = 520, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
 			local languageButton = create("TextButton", page, {Name = "Language", Text = "Language: English",
 				Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 32),
@@ -889,6 +897,44 @@ local function mount(playerGui, iconId)
 					status.TextColor3 = ok and accent or Color3.fromHex("FF9D9D")
 				end)
 			end
+		label(page, "Wallpaper", 232, 32, 20, white, true)
+		local wallpaperEnabled = create("TextButton", page, {Name = "WallpaperEnabled", Text = "Wallpaper: OFF", Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 38), TextSize = 16, TextColor3 = muted, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+		finish(wallpaperEnabled, 6)
+		wallpaperEnabled.Activated:Connect(function()
+			localSettings.Wallpaper.Enabled = not localSettings.Wallpaper.Enabled
+			wallpaperEnabled.Text = "Wallpaper: " .. (localSettings.Wallpaper.Enabled and "ON" or "OFF")
+			wallpaperEnabled.TextColor3 = localSettings.Wallpaper.Enabled and accent or muted
+			wallpaper.Visible = localSettings.Wallpaper.Enabled and localSettings.Wallpaper.Image ~= ""
+		end)
+		label(page, "Image URL or Asset ID", 312, 24, 14, muted, false)
+		local wallpaperInput = create("TextBox", page, {Name = "WallpaperInput", Text = "", Position = UDim2.fromOffset(0, 336), Size = UDim2.new(1, 0, 0, 38), TextSize = 14, TextColor3 = white, Font = Enum.Font.Gotham, BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ClearTextOnFocus = false})
+		finish(wallpaperInput, 6)
+		local wallpaperOpacity = create("TextBox", page, {Name = "WallpaperOpacity", Text = "50", Position = UDim2.fromOffset(0, 384), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 14, TextColor3 = accent, Font = Enum.Font.GothamBold, BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ClearTextOnFocus = false})
+		finish(wallpaperOpacity, 6)
+		local wallpaperApply = create("TextButton", page, {Name = "WallpaperApply", Text = "Apply", Position = UDim2.new(0.5, 6, 0, 384), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+		finish(wallpaperApply, 6)
+		local wallpaperStatus = label(page, "", 432, 48, 13, muted, false)
+		wallpaperApply.Activated:Connect(function()
+			local id = (wallpaperInput.Text or ""):match("%d+") or ""
+			local opacity = tonumber(wallpaperOpacity.Text)
+			if opacity and opacity >= 0 and opacity <= 100 then
+				localSettings.Wallpaper.Image = id
+				localSettings.Wallpaper.Opacity = opacity / 100
+				wallpaper.Image = id and ("rbxassetid://" .. id) or ""
+				wallpaper.ImageTransparency = 1 - localSettings.Wallpaper.Opacity
+				wallpaper.Visible = localSettings.Wallpaper.Enabled and id ~= ""
+				wallpaperStatus.Text = "Wallpaper applied."
+				wallpaperStatus.TextColor3 = accent
+			else
+				wallpaperStatus.Text = "Invalid opacity (0-100)."
+				wallpaperStatus.TextColor3 = Color3.fromHex("FF9D9D")
+			end
+		end)
+		wallpaperInput.FocusLost:Connect(function()
+			local id = (wallpaperInput.Text or ""):match("%d+") or ""
+			wallpaper.Image = id and ("rbxassetid://" .. id) or ""
+			wallpaper.Visible = localSettings.Wallpaper.Enabled and id ~= ""
+		end)
 		end},
 	}
 	local tabs = {}
