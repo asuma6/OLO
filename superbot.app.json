@@ -1,0 +1,10 @@
+{
+  "lane": "edge",
+  "routes": [],
+  "bindings": {"d1": [], "kv": [], "r2": []},
+  "secrets": [],
+  "outboundHosts": ["raw.githubusercontent.com"],
+  "buildDir": ".",
+  "outputDir": ".",
+  "customDomains": []
+}
