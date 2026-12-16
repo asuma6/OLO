@@ -2402,21 +2402,21 @@ end
 -- 7. COMPACT OBSIDIAN TACTICAL UI (472 x 396 px)
 -- ============================================================================
 local THEME = {
-    BgMain = Color3.fromRGB(11, 14, 20),
-    BgHeader = Color3.fromRGB(15, 19, 27),
-    BgCard = Color3.fromRGB(17, 22, 31),
-    BgControl = Color3.fromRGB(24, 30, 42),
-    Border = Color3.fromRGB(40, 48, 64),
-    Accent = Color3.fromRGB(56, 189, 248),
-    AccentGlow = Color3.fromRGB(34, 211, 238),
-    TextPrimary = Color3.fromRGB(241, 245, 249),
-    TextMuted = Color3.fromRGB(148, 163, 184),
+    BgMain = Color3.fromHex("090E0D"),
+    BgHeader = Color3.fromHex("090E0D"),
+    BgCard = Color3.fromHex("090E0D"),
+    BgControl = Color3.fromHex("14231E"),
+    Border = Color3.fromHex("243833"),
+    Accent = Color3.fromHex("00FFCC"),
+    AccentGlow = Color3.fromHex("00FFCC"),
+    TextPrimary = Color3.fromHex("F1FAF8"),
+    TextMuted = Color3.fromHex("A0B6B1"),
     Success = Color3.fromRGB(52, 211, 153),
     Danger = Color3.fromRGB(239, 68, 68),
 }
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "DeltaBF_UI"
+ScreenGui.Name = "OLOCombatSettings"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.AutoLocalize = false
@@ -2453,13 +2453,24 @@ end
 local MainWin = Instance.new("Frame")
 MainWin.Name = "MainWindow"
 MainWin.Size = UDim2.fromOffset(472, 396)
-MainWin.Position = UDim2.new(0, 22, 0.5, -198)
+MainWin.AnchorPoint = Vector2.new(0.5, 0.5)
+MainWin.Position = UDim2.fromScale(0.5, 0.5)
 MainWin.BackgroundColor3 = THEME.BgMain
 MainWin.BackgroundTransparency = Config.Settings.MenuTransparency
 MainWin.ClipsDescendants = true
 MainWin.Parent = ScreenGui
-addCorner(MainWin, 10)
+addCorner(MainWin, 16)
 addStroke(MainWin, THEME.Border, 1.1, 0.15)
+
+-- Match OLO's palette and fit the complete settings window on smaller screens.
+local MenuScale = Instance.new("UIScale")
+MenuScale.Parent = MainWin
+local function fitSettingsWindow()
+    local viewport = ScreenGui.AbsoluteSize
+    MenuScale.Scale = math.clamp(math.min((viewport.X - 24) / 472, (viewport.Y - 24) / 396), 0.1, 1)
+end
+Session.Bind(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), fitSettingsWindow)
+fitSettingsWindow()
 
 -- Header Bar (38px)
 local Header = Instance.new("Frame")
@@ -2491,10 +2502,10 @@ TitleLbl.BackgroundTransparency = 1
 TitleLbl.Position = UDim2.fromOffset(25, 0)
 TitleLbl.Size = UDim2.fromOffset(165, 38)
 TitleLbl.Font = Enum.Font.GothamBold
-TitleLbl.TextSize = 12
+TitleLbl.TextSize = 18
 TitleLbl.TextColor3 = THEME.TextPrimary
 TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
-TitleLbl.Text = "DELTA · Blox Fruits v5.2"
+TitleLbl.Text = "OLO / Combat"
 TitleLbl.Parent = Header
 
 -- Tab Pill Switcher (Silent | ESP) right in header
@@ -2617,10 +2628,10 @@ local function makeColumnCard(parent: Instance, xScale: number, title: string): 
     hdr.Position = UDim2.fromOffset(10, 6)
     hdr.Size = UDim2.new(1, -20, 0, 16)
     hdr.Font = Enum.Font.GothamBold
-    hdr.TextSize = 10
-    hdr.TextColor3 = THEME.Accent
+    hdr.TextSize = 12
+    hdr.TextColor3 = THEME.TextPrimary
     hdr.TextXAlignment = Enum.TextXAlignment.Left
-    hdr.Text = title:upper()
+    hdr.Text = title
     hdr.Parent = card
 
     local scroll = Instance.new("ScrollingFrame")
