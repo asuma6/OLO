@@ -42,6 +42,7 @@ test('prediction, target selection and remote argument rules retain upstream beh
     ['local function solveInterceptTimeQuadratic', 'local HookState = rawget'],
     ['local function redirectRemoteArgs', 'HookState.RedirectFn ='],
     ['local function evaluateSilentTarget', '-- Keep Tool.MousePos'],
+    ['-- Post-Camera Player ESP Loop', bridgeMarker],
   ]) {
     assert.equal(between(vendor, start, end), between(baseline, start, end));
   }
@@ -52,7 +53,8 @@ test('real bridge toggles combat, exposes state, opens settings and stops the ru
   const vm = await LuauState.createAsync();
   try {
     const run = vm.loadstring(`
-local Config = {Silent={Enabled=false, Prediction=true, Mode="Hold"}}
+local Config = {Silent={Enabled=false, Prediction=true, Mode="Hold"},
+ ESP={Enabled=false, Box="Corner", MaxDistance=12000, NameLevel=true, HealthBar=true}}
 local HookState = {Active=true, AllowMouseOverride=true, ToolKind="Gun", RSMouseHooked=true, TargetPlayer={DisplayName="Target"}}
 local ToggleStates = {Silent=false}
 local CombatHooks = {Functions={}, Errors={}}
@@ -86,9 +88,28 @@ bypass=false
 api.SetEnabled(false)
 assert(not HookState.Active and not HookState.AllowMouseOverride and not api.GetStatus().Enabled)
 api.ShowSettings()
-assert(ScreenGui.Enabled and shown and selected == "Silent")
+assert(ScreenGui.Enabled and shown)
+assert(api.Version == "OLO-Delta-2")
+assert(api.SetESPOption("Enabled", true))
+assert(Config.ESP.Enabled and not Config.Silent.Enabled)
+assert(api.SetESPOption("Box", "2D") and api.SetESPOption("MaxDistance", 20000))
+assert(not api.SetESPOption("Box", "3D"))
+assert(not api.SetESPOption("MaxDistance", 0/0))
+assert(not api.SetESPOption("MaxDistance", math.huge))
+assert(not api.SetESPOption("MaxDistance", 249))
+assert(not api.SetESPOption("Enabled", "true"))
+assert(not api.SetESPOption("Unknown", true))
+local snapshot=api.GetESPSettings()
+snapshot.Enabled=false
+assert(Config.ESP.Enabled and snapshot.Box=="2D" and snapshot.MaxDistance==20000)
+api.SetEnabled(true)
+assert(Config.ESP.Enabled)
+api.SetEnabled(false)
+assert(Config.ESP.Enabled)
+assert(api.SetESPOption("Enabled", false) and not Config.ESP.Enabled)
 api.Stop()
 assert(not api.IsAlive() and not api.GetStatus().Active)
+assert(not api.SetESPOption("Enabled", true))
 return true
 `, 'bridge-lifecycle', true);
     assert.deepEqual(await run(), [true]);
@@ -96,7 +117,7 @@ return true
 });
 
 test('OLO controller reports a failed download, retries, controls and unloads the engine', async () => {
-  const controller = main.slice(main.indexOf('\t-- Complete pinned Delta combat runtime'), main.indexOf('\n\tlocal function clear(kind)'));
+  const controller = between(main, '\t-- Complete pinned Delta runtime', '\t-- End shared runtime controller.');
   const vm = await LuauState.createAsync();
   try {
     const run = vm.loadstring(`
@@ -105,15 +126,18 @@ local shared = {__OLOAim=old}
 local function getgenv() return shared end
 local function warn(...) end
 local failDownload, requests, stops, engineAlive, engineEnabled, prediction = true, 0, 0, true, false, false
+local esp={Enabled=false,Box="Corner"}
 local api = {
- Version="OLO-Delta-1", IsAlive=function() return engineAlive end,
+ GetESPSettings=function() return table.clone(esp) end,
+ SetESPOption=function(key,value) esp[key]=value; return true end,
+ Version="OLO-Delta-2", IsAlive=function() return engineAlive end,
  Stop=function() stops+=1; engineAlive=false end,
  SetEnabled=function(value) engineEnabled=value end,
  SetPrediction=function(value) prediction=value end,
 }
 local game = {HttpGet=function(_, url)
  requests+=1
- assert(string.find(url, "5dfb064631e747942c96f0661f2e9f44b097f7f5", 1, true))
+ assert(string.match(url, "https://raw%.githubusercontent%.com/asuma6/OLO/%x+/vendor/DeltaCombat%.luau"))
  if failDownload then error("network unavailable") end
  return "mock engine"
 end}
@@ -127,13 +151,19 @@ assert(not old.alive and not old.active and not old.enabled)
 assert(not setCombat("enabled", true))
 assert(not aim.enabled and string.find(combatError, "network unavailable", 1, true))
 failDownload=false
+assert(setVisual("Enabled", true) and esp.Enabled)
+assert(not aim.enabled and not engineEnabled and prediction)
+assert(requests == 2)
 assert(setCombat("enabled", true) and aim.enabled and engineEnabled and prediction)
-assert(requests == 2)
+assert(esp.Enabled and requests == 2)
 assert(setCombat("prediction", false) and not prediction)
-assert(setCombat("enabled", false) and not engineEnabled)
+assert(setCombat("enabled", false) and not engineEnabled and esp.Enabled)
 assert(requests == 2)
+assert(setVisual("Enabled", false) and not esp.Enabled)
 stopCombat()
 assert(stops == 1 and not engineAlive)
+aim.alive=false
+assert(not setVisual("Enabled", true) and requests==2)
 return true
 `, 'OLO-controller', true);
     assert.deepEqual(await run(), [true]);
@@ -142,55 +172,139 @@ return true
 
 test('OLO uses the complete runtime and does not install the former competing hooks', () => {
   assert.ok(main.includes('vendor/DeltaCombat.luau'));
+  const pin = main.match(/https:\/\/raw\.githubusercontent\.com\/asuma6\/OLO\/([a-f0-9]{40})\//)?.[1];
+  assert.ok(pin, 'runtime URL must pin a full commit');
+  const pinnedVendor = execFileSync('git', ['show', `${pin}:vendor/DeltaCombat.luau`],
+    { cwd: root, encoding: 'utf8', maxBuffer: 2_000_000 }).replaceAll('\r\n', '\n');
+  assert.equal(pinnedVendor, vendor, 'loader must retrieve the tested runtime');
   assert.ok(main.includes('combat.SetEnabled(value)'));
   assert.ok(main.includes('stopCombat()'));
   assert.ok(!main.includes('hookmetamethod('));
   assert.ok(!main.includes('hookfunction('));
 });
 
-test('ESP bounds follow rotated body parts, exclude equipment and fall back during respawn', async () => {
-  const boundsCode = main.slice(main.indexOf('\t-- Bound only the avatar'), main.indexOf('\tlocal function updateOverlays()'));
-  const vm = await LuauState.createAsync();
-  try {
-    const run = vm.loadstring(`
-local V = {}
-V.__index = V
-function V.new(x,y,z) return setmetatable({X=x,Y=y,Z=z},V) end
-function V.__add(a,b) return V.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
-function V.__sub(a,b) return V.new(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
-function V.__mul(a,b) return V.new(a.X*b,a.Y*b,a.Z*b) end
-function V:Min(b) return V.new(math.min(self.X,b.X),math.min(self.Y,b.Y),math.min(self.Z,b.Z)) end
-function V:Max(b) return V.new(math.max(self.X,b.X),math.max(self.Y,b.Y),math.max(self.Z,b.Z)) end
-local Vector3 = {new=V.new}
-local CFrame = {new=function(p) return {Position=p} end}
-local rootFrame = setmetatable({ToObjectSpace=function(_, frame) return frame end}, {
- __mul=function(_, frame) return frame end,
-})
-local function part(name, x,y,z, sx,sy,sz, rotated)
- return {Name=name, Size=V.new(sx,sy,sz), IsA=function(_,kind) return kind=="BasePart" end,
- CFrame={Position=V.new(x,y,z),RightVector=rotated and V.new(0,1,0) or V.new(1,0,0),
- UpVector=rotated and V.new(-1,0,0) or V.new(0,1,0),LookVector=V.new(0,0,-1)}}
-end
-local parts = {part("Torso",0,0,0,2,2,1), part("Head",0,2,0,2,2,2),
- part("Handle",0,0,0,100,100,100), part("SkillEffect",0,0,0,200,200,200)}
-local model = {GetChildren=function() return parts end}
-local root = {CFrame=rootFrame,Size=V.new(2,2,1)}
-${boundsCode}
-local frame,size = bodyBounds(model,root)
-assert(size.X==2 and size.Y==4 and size.Z==2)
-assert(frame.Position.X==0 and frame.Position.Y==1)
-table.insert(parts,part("Left Arm",3,0,0,4,1,1,true))
-frame,size=bodyBounds(model,root)
-assert(size.X==4.5 and size.Y==5 and size.Z==2)
-assert(frame.Position.X==1.25 and frame.Position.Y==0.5)
-parts={}
-frame,size=bodyBounds(model,root)
-assert(frame==rootFrame and size==root.Size)
-return true
-`, 'ESP-avatar-bounds', true);
-    assert.deepEqual(await run(), [true]);
-  } finally { vm.destroy(); }
+test('Visuals exposes Delta ESP controls and removes the competing OLO renderer and Combat ESP page', () => {
+  const visualPage = between(main, '{name = "Visuals"', '{name = "Combat"');
+  for (const key of ['Enabled', 'Box', 'Highlights', 'HealthBar', 'Skeleton', 'Tracers', 'Arrows',
+    'TeamCheck', 'MaxDistance', 'NameLevel', 'HealthText', 'Distance', 'BountyStatus', 'WeaponFruit', 'ShowSafeZone']) {
+    assert.ok(visualPage.includes(`"${key}"`), `missing Visuals control ${key}`);
+  }
+  assert.ok(!main.includes('OLOBoxBounds') && !main.includes('OLONameTag'));
+  assert.ok(!main.includes('updateOverlays') && !main.includes('BoxHandleAdornment'));
+  assert.ok(!vendor.includes('EspPage') && !vendor.includes('TabEspBtn'));
+  assert.ok(vendor.includes('UnloadBtn.Parent = silentRight'));
+  assert.ok(vendor.includes('Config.Settings.MenuKey = k'));
 });
+
+for (const first of ['ESP', 'Combat']) {
+  test(`mounted OLO UI: ${first} first, one shared runtime, all Visuals controls and cleanup`, async () => {
+    await checkLuau(`mounted-${first}`, `
+local function signal()
+ local handlers={}
+ return {Connect=function(_,fn)
+  local slot={fn=fn}; table.insert(handlers,slot)
+  return {Disconnect=function() slot.fn=nil end}
+ end, Fire=function(_,...) for _,slot in ipairs(handlers) do if slot.fn then slot.fn(...) end end end}
+end
+local nodes={}
+local Instance={new=function(class)
+ local n={ClassName=class, children={}, Activated=signal(), Destroying=signal(), FocusLost=signal(),
+  AbsoluteSize={X=800,Y=600}, IsLoaded=true, focused=false}
+ function n:GetPropertyChangedSignal() return signal() end
+ function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name then return v end end end
+ function n:WaitForChild(name) return self:FindFirstChild(name) end
+ function n:IsFocused() return self.focused end
+ function n:Destroy() self.Destroying:Fire() end
+ setmetatable(n,{__newindex=function(t,k,v)
+  rawset(t,k,v)
+  if k=='Parent' and v then table.insert(v.children,t) end
+ end})
+ table.insert(nodes,n)
+ return n
+end}
+local playerGui=Instance.new('PlayerGui')
+playerGui.Name='PlayerGui'
+local player=Instance.new('Player'); playerGui.Parent=player
+local render=signal()
+local game={GetService=function(_,name)
+ if name=='Players' then return {LocalPlayer=player} end
+ if name=='RunService' then return {RenderStepped=render} end
+ error(name)
+end}
+local Enum=setmetatable({},{__index=function(t,k)
+ local group=setmetatable({},{__index=function(_,v) return v end}); t[k]=group; return group
+end})
+local UDim={new=function(...) return {...} end}
+local UDim2={new=function(...) return {...} end,fromOffset=function(...) return {...} end,fromScale=function(...) return {...} end}
+local Color3={fromHex=function(s) return s end,new=function(...) return {...} end}
+local Vector2={zero={}}
+local Config={Silent={Enabled=false,Prediction=true,Mode='Always'},ESP={
+ Enabled=false,Box='Corner',Highlights=false,HealthBar=true,Skeleton=false,Tracers=false,
+ Arrows=true,TeamCheck=false,MaxDistance=12000,NameLevel=true,HealthText=true,Distance=true,
+ BountyStatus=true,WeaponFruit=true,ShowSafeZone=true}}
+local HookState={ToolKind=''}
+local ToggleStates,CombatHooks={}, {Functions={},Errors={}}
+local standbyReason='Disabled'
+local combatErrorCount=0
+local function isBypassedActionNow() return false end
+local function resetCombatInput() end
+local ScreenGui={Enabled=true}
+local alive,shown=true,false
+local Session={IsAlive=function() return alive end, Stop=function() alive=false end}
+local function refreshMenuUI() end
+local function setMenuVisible(v) shown=v end
+local function makeBridge()
+${vendor.split(bridgeMarker)[1]}
+end
+local requests=0
+function game:HttpGet() requests+=1; return 'runtime' end
+local function loadstring() return makeBridge end
+local function warn() end
+local function runMain()
+${main}
+end
+runMain()
+local gui=playerGui:FindFirstChild('OLO')
+local panel=gui:FindFirstChild('Window')
+local body=panel:FindFirstChild('Content')
+local visual=body:FindFirstChild('Visuals')
+local combatPage=body:FindFirstChild('Combat')
+local tabs=panel:FindFirstChild('Tabs')
+assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
+gui:FindFirstChild('ToggleOLO').Activated:Fire()
+tabs:FindFirstChild('Visuals').Activated:Fire()
+assert(panel.Visible and visual.Visible and not combatPage.Visible)
+if '${first}'=='Combat' then combatPage:FindFirstChild('enabled').Activated:Fire() end
+visual:FindFirstChild('Enabled').Activated:Fire()
+render:Fire()
+assert(Config.ESP.Enabled and requests==1)
+assert(Config.Silent.Enabled==('${first}'=='Combat'))
+for _,key in ipairs({'Highlights','HealthBar','Skeleton','Tracers','Arrows','TeamCheck',
+ 'NameLevel','HealthText','Distance','BountyStatus','WeaponFruit','ShowSafeZone'}) do
+ local old=Config.ESP[key]
+ visual:FindFirstChild(key).Activated:Fire()
+ assert(Config.ESP[key]==not old,key)
+end
+for _,expected in ipairs({'2D','Off','Corner'}) do
+ visual:FindFirstChild('Box').Activated:Fire(); assert(Config.ESP.Box==expected)
+end
+local distance=visual:FindFirstChild('MaxDistance'):FindFirstChild('Value')
+distance.focused=true; distance.Text='1750'; render:Fire(); assert(distance.Text=='1750')
+distance.focused=false; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==1750)
+distance.Text='bad'; distance.FocusLost:Fire(); assert(distance.Text=='1750')
+distance.Text='99999'; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==20000)
+distance.Text='0'; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==250)
+if not Config.Silent.Enabled then combatPage:FindFirstChild('enabled').Activated:Fire() end
+assert(Config.Silent.Enabled and Config.ESP.Enabled and requests==1)
+combatPage:FindFirstChild('enabled').Activated:Fire()
+assert(not Config.Silent.Enabled and Config.ESP.Enabled)
+visual:FindFirstChild('Enabled').Activated:Fire()
+assert(not Config.ESP.Enabled and not Config.Silent.Enabled)
+gui:Destroy(); assert(not alive)
+return true
+`);
+  });
+}
 
 async function checkLuau(name, source) {
   const vm = await LuauState.createAsync();

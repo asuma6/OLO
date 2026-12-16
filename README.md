@@ -1,12 +1,22 @@
-# OLO v0.0.11
+# OLO v0.0.12
 
-現在更新している起動用ソースは `OLO.luau` です。OLOのGUIとESPを含み、Combatを初めて有効にしたときに、コード内でコミットを固定した `vendor/DeltaCombat.luau` を取得します。GUI本体は単一のLuauファイルで管理し、Combatランタイムと実行環境に依存する処理を区別します。
+現在更新している起動用ソースは `OLO.luau` です。VisualsのPlayer ESPとCombatは、コード内でコミットを固定した `vendor/DeltaCombat.luau` を共有します。ESPまたはSilent Aimを初めて有効にしたとき、設定を変更したとき、Combat settingsを開いたときにランタイムを取得します。ESPだけを有効にしてもSilent Aimは有効になりません。GUI本体は単一のLuauファイルで管理します。
+
+## v0.0.12のESP統合
+
+OLO独自の3D BoxとBillboardGuiによるESPを現行起動ソースから削除し、Delta Suiteの既存ESPをVisualsに集約しました。Combat settings内のESPタブは削除しています。CombatのMenu KeyとUnload ScriptはSilent Aim設定側に残しています。
+
+VisualsではPlayer ESPの有効化、Box Style、Chams Highlights、Health Bar、Skeleton、Tracers、Offscreen Arrows、Hide Allies / Team、Max Distance、Name & Level、Health Text、Distance、Bounty / Safe / Ken、Fruit / Tool、Show SafeZoneを変更できます。Max Distanceは数値入力で250〜20000、250刻みです。Box StyleはCorner / 2D / Offを切り替えます。
+
+ESPとSilent AimのON/OFFは独立しています。どちらを先に有効にしてもランタイムを二重に取得せず、OLO終了時には共有ランタイムと描画を終了します。取得エラーはVisualsにも表示し、再操作で取得を再試行します。起動直後のPlayer ESPとSilent AimはともにOFFです。旧版が実行中の場合はゲームに入り直して新版を実行してください。
+
+検証ではLuauの両ファイル全体をコンパイルし、GUIを模擬した環境で全ESP設定の操作とCombatとの独立動作を確認します。実際のRoblox画面とExecutor上での描画は未検証です。
 
 ## ファイル
 
 | ファイル | 用途 |
 | --- | --- |
-| `OLO.luau` | 現行の起動用ソース。冒頭の `ICON_ID`、OLOの画面、ESP、Combatとの接続を管理します。 |
+| `OLO.luau` | 現行の起動用ソース。冒頭の `ICON_ID`、OLOの画面、VisualsからDelta ESPへの設定接続、Combatとの接続を管理します。 |
 | `vendor/DeltaCombat.luau` | CombatランタイムとOLOの外観に合わせた詳細設定画面。元実装の予測・対象判定・通信引数の規則を維持し、入力とフックのライフサイクルを補修しています。 |
 | `tests/combat.test.mjs` | Luauコンパイラでの構文検査と、実際の関数を切り出して行う回帰テストです。 |
 | `OLO-icon.png` | 加工していない元画像。表示には `ICON_ID` のRoblox画像アセットを使います。 |

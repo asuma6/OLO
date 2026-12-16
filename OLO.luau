@@ -1,13 +1,11 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.11"
+local VERSION = "v0.0.12"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
-	if previous then
-		previous:Destroy()
-	end
+	if previous then previous:Destroy() end
 
 	local id = (iconId or ""):match("%d+")
 	local accent = Color3.fromHex("00FFCC")
@@ -17,18 +15,14 @@ local function mount(playerGui, iconId)
 	local line = Color3.fromHex("243833")
 	local function create(class, parent, props)
 		local item = Instance.new(class)
-		for key, value in pairs(props) do
-			item[key] = value
-		end
+		for key, value in pairs(props) do item[key] = value end
 		item.Parent = parent
 		return item
 	end
-
 	local function finish(box, radius)
 		create("UICorner", box, {CornerRadius = UDim.new(0, radius)})
 		return create("UIStroke", box, {Color = line, Thickness = 1})
 	end
-
 	local function label(parent, value, y, height, size, color, bold)
 		return create("TextLabel", parent, {
 			Name = "Label", Text = value, TextSize = size, TextColor3 = color,
@@ -38,7 +32,6 @@ local function mount(playerGui, iconId)
 			Size = UDim2.new(1, 0, 0, height),
 		})
 	end
-
 	local gui = create("ScreenGui", nil, {
 		Name = "OLO", ResetOnSpawn = false, AutoLocalize = false,
 		ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
@@ -53,12 +46,9 @@ local function mount(playerGui, iconId)
 	local outline = finish(launcher, 12)
 	local fallback = label(launcher, "OLO", 0, 56, 14, accent, true)
 	fallback.TextXAlignment = Enum.TextXAlignment.Center
-	local function updateImage()
-		fallback.Visible = not id or not launcher.IsLoaded
-	end
+	local function updateImage() fallback.Visible = not id or not launcher.IsLoaded end
 	launcher:GetPropertyChangedSignal("IsLoaded"):Connect(updateImage)
 	updateImage()
-
 	local panel = create("Frame", gui, {
 		Name = "Window", Visible = false, Active = true,
 		BackgroundColor3 = background, BorderSizePixel = 0,
@@ -73,7 +63,6 @@ local function mount(playerGui, iconId)
 			math.clamp(viewport.Y - y - 12, 1, 258))
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
-
 	local header = create("Frame", panel, {
 		Name = "Header", BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(20, 12), Size = UDim2.new(1, -40, 0, 40),
@@ -92,16 +81,9 @@ local function mount(playerGui, iconId)
 		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
 		ScrollBarImageColor3 = accent,
 	})
-
 	local runService = game:GetService("RunService")
-	local players = game:GetService("Players")
-	local collection = game:GetService("CollectionService")
-	local enabled = {box = false, name = false, health = false, distance = false}
-	local overlays = {box = {}, name = {}}
-	local frameConnection
 
-	-- Complete pinned Delta combat runtime, controlled through OLO's bridge.
-	-- The former partial hooks are deliberately not installed alongside it.
+	-- Complete pinned Delta runtime, shared by Combat and Visuals.
 	local env = type(getgenv) == "function" and getgenv() or _G
 	if env.__OLOAim then
 		env.__OLOAim.enabled = false
@@ -114,38 +96,44 @@ local function mount(playerGui, iconId)
 	local combat
 	local loading = false
 	local combatError
-	local setCombat
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/5dfb064631e747942c96f0661f2e9f44b097f7f5/"
+	local visualStatus
+	local visualControls = {}
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/fb76c97633f36f2750273ffbac0e02fee3a2240d/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
-	setCombat = function(key, value)
-		if loading then return false end
+	local function ensureRuntime()
+		if not aim.alive or loading then return false end
 		if combat and not combat.IsAlive() then combat = nil end
-		if not combat and key == "enabled" and value then
-			loading = true
-			combatError = nil
-			local ok, result = pcall(function()
-				local source = game:HttpGet(combatRoot .. "vendor/DeltaCombat.luau")
-				local chunk, compileError = loadstring(source, "OLO/DeltaCombat")
-				if not chunk then error(compileError) end
-				local api = chunk()
-				if type(api) ~= "table" or api.Version ~= "OLO-Delta-1" then
-					error("Unexpected combat module")
-				end
-				return api
-			end)
-			loading = false
-			if not ok then
-				combatError = tostring(result)
-				if type(env.__BFSilentStop) == "function" then pcall(env.__BFSilentStop) end
-				warn("OLO combat: " .. combatError)
-				return false
+		if combat then return true end
+		loading = true
+		combatError = nil
+		local ok, result = pcall(function()
+			local source = game:HttpGet(combatRoot .. "vendor/DeltaCombat.luau")
+			local chunk, compileError = loadstring(source, "OLO/DeltaCombat")
+			if not chunk then error(compileError) end
+			local api = chunk()
+			if type(api) ~= "table" or api.Version ~= "OLO-Delta-2" then
+				error("Unexpected combat module")
 			end
-			combat = result
-			if not aim.alive then stopCombat(); return false end
-			combat.SetPrediction(aim.prediction)
+			return api
+		end)
+		loading = false
+		if not ok then
+			combatError = tostring(result)
+			if type(env.__BFSilentStop) == "function" then pcall(env.__BFSilentStop) end
+			warn("OLO runtime: " .. combatError)
+			return false
 		end
+		combat = result
+		if not aim.alive then stopCombat(); return false end
+		combat.SetPrediction(aim.prediction)
+		return true
+	end
+	local function setCombat(key, value)
+		if loading or not aim.alive then return false end
+		if combat and not combat.IsAlive() then combat = nil end
+		if key == "enabled" and value and not ensureRuntime() then return false end
 		if combat then
 			if key == "enabled" then combat.SetEnabled(value) end
 			if key == "prediction" then combat.SetPrediction(value) end
@@ -153,238 +141,139 @@ local function mount(playerGui, iconId)
 		aim[key] = value
 		return true
 	end
+	local function setVisual(key, value)
+		if not ensureRuntime() then return false end
+		return combat.SetESPOption(key, value)
+	end
 	table.insert(aimConnections, runService.RenderStepped:Connect(function()
-		if not aimStatus then return end
 		if combat and not combat.IsAlive() then
 			combat = nil
 			aim.enabled = false
+			aim.active = false
 		end
 		if combat then
 			local status = combat.GetStatus()
 			aim.enabled = status.Enabled
 			aim.prediction = status.Prediction
 			aim.active = status.Active
-			local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
-				or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
-			aimStatus.Text = "Target: " .. status.Target .. " | Active: " .. tostring(status.Active)
-				.. "\nState: " .. (status.Reason or "Unknown")
-				.. "\nTool: " .. status.Tool .. " | Mouse: " .. tostring(status.ModuleMouse)
-				.. "\n" .. detail
-		else
-			aimStatus.Text = loading and "Loading complete combat runtime..."
+			if aimStatus then
+				local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
+					or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
+				aimStatus.Text = "Target: " .. status.Target .. " | Active: " .. tostring(status.Active)
+					.. "\nState: " .. (status.Reason or "Unknown")
+					.. "\nTool: " .. status.Tool .. " | Mouse: " .. tostring(status.ModuleMouse)
+					.. "\n" .. detail
+			end
+		end
+		if not combat and aimStatus then
+			aimStatus.Text = loading and "Loading runtime..."
 				or combatError and ("Load failed: " .. combatError)
 				or "Combat not loaded. Enable Silent Aim to start."
 		end
+		if visualStatus then
+			visualStatus.Text = loading and "Loading Player ESP..."
+				or combatError and ("Load failed: " .. combatError)
+				or combat and (combat.GetESPSettings().Enabled and "Player ESP: ON" or "Player ESP: OFF")
+				or "Player ESP: OFF. Enable to start."
+		end
+		for _, sync in ipairs(visualControls) do sync() end
 	end))
-
-	local function clear(kind)
-		for model, overlay in pairs(overlays[kind]) do
-			overlay:Destroy()
-			overlays[kind][model] = nil
-		end
-	end
-
-	-- Bound only the avatar's body, never equipped tools, accessories or skill effects.
-	local bodyParts = {
-		Head = true, Torso = true, UpperTorso = true, LowerTorso = true,
-		["Left Arm"] = true, ["Right Arm"] = true, ["Left Leg"] = true, ["Right Leg"] = true,
-		LeftUpperArm = true, LeftLowerArm = true, LeftHand = true,
-		RightUpperArm = true, RightLowerArm = true, RightHand = true,
-		LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
-		RightUpperLeg = true, RightLowerLeg = true, RightFoot = true,
-	}
-	local function bodyBounds(model, root)
-		local low, high
-		for _, part in ipairs(model:GetChildren()) do
-			if part:IsA("BasePart") and bodyParts[part.Name] then
-				local relative = root.CFrame:ToObjectSpace(part.CFrame)
-				local half = part.Size * 0.5
-				local r, u, l = relative.RightVector, relative.UpVector, relative.LookVector
-				local extent = Vector3.new(
-					math.abs(r.X) * half.X + math.abs(u.X) * half.Y + math.abs(l.X) * half.Z,
-					math.abs(r.Y) * half.X + math.abs(u.Y) * half.Y + math.abs(l.Y) * half.Z,
-					math.abs(r.Z) * half.X + math.abs(u.Z) * half.Y + math.abs(l.Z) * half.Z)
-				local p = relative.Position
-				low = low and low:Min(p - extent) or p - extent
-				high = high and high:Max(p + extent) or p + extent
-			end
-		end
-		if not low then return root.CFrame, root.Size end
-		return root.CFrame * CFrame.new((low + high) * 0.5), high - low
-	end
-
-	local function updateOverlays()
-		local targets = {}
-		local function addTarget(model, player)
-			if not model or model == players.LocalPlayer.Character then
-				return
-			end
-			local humanoid = model:IsA("Model") and model:FindFirstChildOfClass("Humanoid")
-			local head = humanoid and (model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart"))
-			if head and head:IsA("BasePart") and humanoid.Health > 0 and model:IsDescendantOf(workspace) then
-				targets[model] = {head = head, humanoid = humanoid, player = player}
-			end
-		end
-		for _, player in ipairs(players:GetPlayers()) do
-			if player ~= players.LocalPlayer then
-				addTarget(player.Character, player)
-			end
-		end
-		if runService:IsStudio() then
-			for _, model in ipairs(collection:GetTagged("OLOTestCharacter")) do
-				if not targets[model] then
-					addTarget(model, players:GetPlayerFromCharacter(model))
-				end
-			end
-		end
-		for _, instances in pairs(overlays) do
-			for model, overlay in pairs(instances) do
-				if not targets[model] then
-					overlay:Destroy()
-					instances[model] = nil
-				end
-			end
-		end
-		local character = players.LocalPlayer.Character
-		local origin = character and character:FindFirstChild("HumanoidRootPart")
-		for model, target in pairs(targets) do
-			if enabled.box then
-				local proxy = overlays.box[model]
-				if not proxy then
-					proxy = create("Part", nil, {
-						Name = "OLOBoxBounds", Anchored = true, Transparency = 1,
-						CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
-					})
-					create("BoxHandleAdornment", proxy, {
-						Name = "Bounds", Adornee = proxy, Color3 = accent,
-						AlwaysOnTop = true, ZIndex = 1, Transparency = 0.45,
-					})
-					overlays.box[model] = proxy
-				end
-				local root = model:FindFirstChild("HumanoidRootPart")
-				if not root or not root:IsA("BasePart") then root = target.head end
-				local bounds, size = bodyBounds(model, root)
-				proxy.Size = size
-				proxy.Bounds.Size = size
-				proxy.CFrame = bounds
-				proxy.Parent = workspace
-			end
-			if enabled.name or enabled.health or enabled.distance then
-				local tag = overlays.name[model]
-				if not tag then
-					tag = create("BillboardGui", gui, {
-						Name = "OLONameTag", Size = UDim2.fromOffset(240, 72),
-						StudsOffsetWorldSpace = Vector3.new(0, 3, 0),
-						AlwaysOnTop = true,
-					})
-					local text = label(tag, "", 0, 72, 14, white, true)
-					text.TextXAlignment = Enum.TextXAlignment.Center
-					text.TextStrokeTransparency = 0.35
-					overlays.name[model] = tag
-				end
-				tag.Adornee = target.head
-				local camera = workspace.CurrentCamera
-				if camera then
-					-- Grow labels with camera distance; keep readable minimum and maximum sizes.
-					local depth = -camera.CFrame:PointToObjectSpace(target.head.Position).Z
-					local cameraDistance = (target.head.Position - camera.CFrame.Position).Magnitude
-					local scale = math.clamp(cameraDistance / 50, 0.35, 1.5)
-					tag.Enabled = depth > 0
-					tag.Size = UDim2.fromOffset(240 * scale, 72 * scale)
-					tag.Label.Size = UDim2.fromScale(1, 1)
-					tag.Label.TextSize = 14 * scale
-				end
-				local lines = {}
-				if enabled.name then
-					local player = target.player
-					local name = player and player.Name or model.Name
-					if player and player.DisplayName ~= player.Name then
-						name = player.DisplayName .. " (@" .. player.Name .. ")"
-					end
-					table.insert(lines, name)
-				end
-				if enabled.health then
-					local humanoid = target.humanoid
-					table.insert(lines, string.format("HP %.0f / %.0f", humanoid.Health, humanoid.MaxHealth))
-				end
-				if enabled.distance then
-					local root = model:FindFirstChild("HumanoidRootPart") or target.head
-					local distance = "Distance: --"
-					if origin and origin:IsA("BasePart") and root:IsA("BasePart") then
-						distance = string.format("%.0f studs", (root.Position - origin.Position).Magnitude)
-					end
-					table.insert(lines, distance)
-				end
-				tag.Label.Text = table.concat(lines, "\n")
-			end
-		end
-	end
-
-	local function setVisual(kind, active)
-		enabled[kind] = active
-		if not enabled.box then
-			clear("box")
-		end
-		if not (enabled.name or enabled.health or enabled.distance) then
-			clear("name")
-		end
-		if enabled.box or enabled.name or enabled.health or enabled.distance then
-			updateOverlays()
-			if not frameConnection then
-				-- Follow the rendered pose and camera instead of lagging behind at 10 Hz.
-				frameConnection = runService.RenderStepped:Connect(updateOverlays)
-			end
-		elseif frameConnection then
-			frameConnection:Disconnect()
-			frameConnection = nil
-		end
-	end
+	-- End shared runtime controller.
 
 	gui.Destroying:Connect(function()
 		aim.alive = false
 		aim.active = false
 		stopCombat()
 		for _, connection in ipairs(aimConnections) do connection:Disconnect() end
-		if frameConnection then
-			frameConnection:Disconnect()
-		end
-		clear("box")
-		clear("name")
 	end)
 
-	local function visualToggle(page, title, kind, y)
+	local function visualOption(page, title, key, y, values, fallbackValue)
 		local button = create("TextButton", page, {
-			Name = kind, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+			Name = key, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
 			BackgroundColor3 = background, BorderSizePixel = 0, Text = "",
 			AutoButtonColor = true, Active = true, Selectable = true,
 		})
 		finish(button, 6)
-		local titleLabel = label(button, title, 0, 38, 15, white, false)
+		local titleLabel = label(button, title, 0, 38, 14, white, false)
 		titleLabel.Position = UDim2.fromOffset(10, 0)
-		titleLabel.Size = UDim2.new(1, -72, 0, 38)
-		local status = label(button, "OFF", 0, 38, 13, muted, true)
-		status.Size = UDim2.new(1, -10, 0, 38)
+		titleLabel.Size = UDim2.new(0.65, -10, 0, 38)
+		local status
+		if key == "MaxDistance" then
+			status = create("TextBox", button, {
+				Name = "Value", Text = "", TextSize = 13, TextColor3 = accent,
+				Font = Enum.Font.GothamBold, BackgroundTransparency = 1,
+				ClearTextOnFocus = false,
+			})
+		else
+			status = label(button, "", 0, 38, 13, muted, true)
+		end
+		status.Position = UDim2.fromScale(0.65, 0)
+		status.Size = UDim2.new(0.35, -10, 0, 38)
 		status.TextXAlignment = Enum.TextXAlignment.Right
+		local function current()
+			if combat and combat.IsAlive() then return combat.GetESPSettings()[key] end
+			return fallbackValue
+		end
+		local function sync()
+			if key == "MaxDistance" and status:IsFocused() then return end
+			local value = current()
+			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
+			status.TextColor3 = value ~= false and value ~= "Off" and accent or muted
+		end
+		sync()
+		table.insert(visualControls, sync)
+		if key == "MaxDistance" then
+			status.FocusLost:Connect(function()
+				local value = tonumber(status.Text)
+				if value and value == value and math.abs(value) < math.huge then
+					setVisual(key, math.clamp(math.floor(value / 250 + 0.5) * 250, 250, 20000))
+				end
+				sync()
+			end)
+			return
+		end
 		button.Activated:Connect(function()
-			setVisual(kind, not enabled[kind])
-			status.Text = enabled[kind] and "ON" or "OFF"
-			status.TextColor3 = enabled[kind] and accent or muted
+			local value = current()
+			if values then
+				local index = table.find(values, value) or 0
+				value = values[index % #values + 1]
+			else
+				value = not value
+			end
+			setVisual(key, value)
+			sync()
 		end)
 	end
 
-
-	-- Add a builder to this list for each new page.
 	local pages = {
 		{name = "Home", build = function(page)
 			label(page, "Welcome to OLO", 10, 30, 20, white, true)
 			label(page, "Select a tab to explore. Tap the OLO icon to hide or reopen this window.", 42, 68, 15, muted, false)
 		end},
-		{name = "Visuals", height = 216, build = function(page)
-			label(page, "Player info", 4, 24, 16, white, true)
-			visualToggle(page, "3D Box", "box", 32)
-			visualToggle(page, "Name Tag", "name", 78)
-			visualToggle(page, "Health", "health", 124)
-			visualToggle(page, "Distance", "distance", 170)
+		{name = "Visuals", height = 840, build = function(page)
+			label(page, "Delta Suite / Player ESP", 4, 24, 16, white, true)
+			visualStatus = label(page, "Player ESP: OFF. Enable to start.", 32, 56, 12, muted, false)
+			local options = {
+				{"Player ESP", "Enabled", false},
+				{"Box Style", "Box", "Corner", {"Corner", "2D", "Off"}},
+				{"Chams Highlights", "Highlights", false},
+				{"Health Bar", "HealthBar", true},
+				{"Skeleton", "Skeleton", false},
+				{"Tracers", "Tracers", false},
+				{"Offscreen Arrows", "Arrows", true},
+				{"Hide Allies / Team", "TeamCheck", false},
+				{"Max Distance", "MaxDistance", 12000},
+				{"Name & Level", "NameLevel", true},
+				{"Health Text", "HealthText", true},
+				{"Distance (m)", "Distance", true},
+				{"Bounty / Safe / Ken", "BountyStatus", true},
+				{"Fruit / Tool", "WeaponFruit", true},
+				{"Show SafeZone", "ShowSafeZone", true},
+			}
+			for i, option in ipairs(options) do
+				visualOption(page, option[1], option[2], 96 + (i - 1) * 46, option[4], option[3])
+			end
+			label(page, "Independent of Silent Aim. Tap to change. Enter max distance (250–20000, step 250).", 792, 44, 12, muted, false)
 		end},
 		{name = "Combat", height = 336, build = function(page)
 			label(page, "Combat", 0, 26, 16, white, true)
@@ -400,9 +289,7 @@ local function mount(playerGui, iconId)
 					button.Text = title .. (aim[key] and ": ON" or ": OFF")
 					button.TextColor3 = aim[key] and accent or muted
 				end))
-				button.Activated:Connect(function()
-					setCombat(key, not aim[key])
-				end)
+				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
 			end
 			toggle("Silent Aim", "enabled", 32)
 			toggle("3D prediction", "prediction", 78)
@@ -414,10 +301,10 @@ local function mount(playerGui, iconId)
 			})
 			finish(settings, 6)
 			settings.Activated:Connect(function()
-				if combat then combat.ShowSettings() end
+				if ensureRuntime() then combat.ShowSettings() end
 			end)
 			aimStatus = label(page, "Combat not loaded.", 170, 80, 13, accent, false)
-			label(page, "Enable Silent Aim to load Combat. Open Combat settings for targeting, prediction and key bindings. Changes apply immediately.", 256, 76, 12, muted, false)
+			label(page, "Open Combat settings for targeting, prediction and key bindings. Player ESP is in Visuals. Changes apply immediately.", 256, 76, 12, muted, false)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)
@@ -453,9 +340,7 @@ local function mount(playerGui, iconId)
 		})
 		spec.build(page)
 		tabs[i] = {button = button, bar = bar, page = page}
-		button.Activated:Connect(function()
-			selectTab(i)
-		end)
+		button.Activated:Connect(function() selectTab(i) end)
 	end
 	selectTab(1)
 	launcher.Activated:Connect(function()
