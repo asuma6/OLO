@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.6"
+local VERSION = "v0.0.7"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -180,6 +180,46 @@ local function mount(playerGui, iconId)
 		if ok then env.__OLOMovesetHook = true else warn("OLO Moveset hook: " .. tostring(err)) end
 		return ok
 	end
+	local function installPositionHooks()
+		if type(hookfunction) ~= "function" then return 0 end
+		env.__OLOPositionHooks = env.__OLOPositionHooks or {}
+		local installed = env.__OLOPositionHooks
+		local count = 0
+		local util = storage:FindFirstChild("Util")
+		local modules = storage:FindFirstChild("Modules")
+		local candidates = {
+			{util and util:FindFirstChild("GetMousePoint"), false},
+			{util, "GetMousePoint"},
+			{modules and modules:FindFirstChild("CombatUtil"), "GetTargetPosition"},
+		}
+		for _, candidate in ipairs(candidates) do
+			local module, member = candidate[1], candidate[2]
+			if module and module:IsA("ModuleScript") then
+				local ok, api = pcall(require, module)
+				local fn = ok and (member and type(api) == "table" and api[member] or not member and api)
+				if type(fn) == "function" then
+					if not installed[fn] then
+						local original
+						local function replacement(...)
+							local state = env.__OLOAim
+							if state and state.alive and state.enabled and state.active and state.position then
+								state.positionReads = (state.positionReads or 0) + 1
+								return state.position
+							end
+							return original(...)
+						end
+						local hooked = pcall(function()
+							original = hookfunction(fn, type(newcclosure) == "function" and newcclosure(replacement) or replacement)
+						end)
+						if hooked then installed[fn] = true end
+					end
+					if installed[fn] then count = count + 1 end
+				end
+			end
+		end
+		return count
+	end
+	local positionHookCount = installPositionHooks()
 	local movesetReady = installMovesetHook()
 	local retryAt = os.clock() + 5
 
@@ -193,9 +233,10 @@ local function mount(playerGui, iconId)
 		aim.position = nil
 		aim.part = nil
 		targetName = "None"
-		if not movesetReady and os.clock() >= retryAt then
+		if os.clock() >= retryAt then
 			retryAt = os.clock() + 5
-			movesetReady = installMovesetHook()
+			if not movesetReady then movesetReady = installMovesetHook() end
+			positionHookCount = installPositionHooks()
 		end
 		local character = players.LocalPlayer.Character
 		local origin = character and character:FindFirstChild("HumanoidRootPart")
@@ -214,7 +255,7 @@ local function mount(playerGui, iconId)
 		local charging = heldSkill and holding and holding:IsA("BoolValue") and holding.Value
 		if not pressing and not charging then heldSkill = false end
 		local casting = pressing or charging or os.clock() - releasedAt < 0.45
-		local available = hookCount > 0 or movesetReady
+		local available = hookCount > 0 or movesetReady or positionHookCount > 0
 		-- Discover targets while idle; gate attack correction separately.
 		if aim.enabled and origin and humanoid and humanoid.Health > 0 then
 			local closest = 1500
@@ -246,7 +287,8 @@ local function mount(playerGui, iconId)
 			aimStatus.Text = not available and "Unavailable: executor hooks missing"
 				or ("Mouse: " .. (hookCount > 0 and "ready" or "unavailable")
 				.. " | Moveset: " .. (movesetReady and "ready" or "unavailable")
-				.. "\nTarget: " .. targetName)
+				.. "\nTarget: " .. targetName .. " | Active: " .. tostring(aim.active)
+				.. "\nPosition hooks: " .. positionHookCount .. " | Applied: " .. (aim.positionReads or 0))
 		end
 	end))
 
