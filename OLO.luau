@@ -371,7 +371,8 @@ local function mount(playerGui, iconId)
 		for _, connection in ipairs(aimConnections) do connection:Disconnect() end
 	end)
 
-	local function visualOption(page, title, key, y, values, fallbackValue)
+	local function visualOption(page, title, key, y, values, fallbackValue, setter)
+		setter = setter or setVisual
 		local button = create("TextButton", page, {
 			Name = key, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
 			BackgroundColor3 = background, BorderSizePixel = 0, Text = "",
@@ -395,7 +396,10 @@ local function mount(playerGui, iconId)
 		status.Size = UDim2.new(0.35, -10, 0, 38)
 		status.TextXAlignment = Enum.TextXAlignment.Right
 		local function current()
-			if combat and combat.IsAlive() then return combat.GetESPSettings()[key] end
+			if combat and combat.IsAlive() then
+					if key == "enabled" or key == "prediction" then return aim[key] end
+					return combat.GetESPSettings()[key]
+				end
 			return fallbackValue
 		end
 		local function sync()
@@ -410,23 +414,24 @@ local function mount(playerGui, iconId)
 			status.FocusLost:Connect(function()
 				local value = tonumber(status.Text)
 				if value and value == value and math.abs(value) < math.huge then
-					setVisual(key, math.clamp(math.floor(value / 250 + 0.5) * 250, 250, 20000))
+					setter(key, math.clamp(math.floor(value / 250 + 0.5) * 250, 250, 20000))
 				end
 				sync()
 			end)
-			return
+		else
+			button.Activated:Connect(function()
+				local value = current()
+				if values then
+					local index = table.find(values, value) or 0
+					value = values[index % #values + 1]
+				else
+					value = not value
+				end
+				setter(key, value)
+				sync()
+			end)
 		end
-		button.Activated:Connect(function()
-			local value = current()
-			if values then
-				local index = table.find(values, value) or 0
-				value = values[index % #values + 1]
-			else
-				value = not value
-			end
-			setVisual(key, value)
-			sync()
-		end)
+		return button
 	end
 
 	-- Keep feature switches visible; right-click reveals their optional controls.
@@ -830,24 +835,9 @@ local function mount(playerGui, iconId)
 			featureStack(page)
 			local section = featureSection(page, "AimSection", 1)
 			label(section, "Combat", 0, 28, 20, white, true)
-			local function toggle(parent, title, key, y)
-				local button = create("TextButton", parent, {
-					Name = key, Text = "", TextSize = 14,
-					Font = Enum.Font.GothamMedium, TextColor3 = muted,
-					BackgroundColor3 = background, BorderSizePixel = 0,
-					Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
-				})
-				finish(button, 6)
-				table.insert(aimConnections, runService.RenderStepped:Connect(function()
-					button.Text = title .. (aim[key] and ": ON" or ": OFF")
-					button.TextColor3 = aim[key] and accent or muted
-				end))
-				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
-				return button
-			end
-			local enabled = toggle(section, "Silent Aim", "enabled", 40)
-			local details = featureOptions(section, enabled, 86, 280, "Silent Aim")
-			toggle(details, "3D Prediction", "prediction", 0)
+			local enabled = visualOption(section, "Silent Aim", "enabled", 40, nil, false, setCombat)
+			local details = featureOptions(section, section:FindFirstChild("enabled"), 86, 280, "Silent Aim")
+			visualOption(details, "3D Prediction", "prediction", 0, nil, true, setCombat)
 			local settings = create("TextButton", details, {
 				Name = "CombatSettings", Text = "Combat Settings", TextSize = 16,
 				Font = Enum.Font.GothamMedium, TextColor3 = white,
