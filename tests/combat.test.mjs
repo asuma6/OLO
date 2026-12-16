@@ -44,7 +44,8 @@ test('prediction, target selection and remote argument rules retain upstream beh
     ['local function evaluateSilentTarget', '-- Keep Tool.MousePos'],
     ['-- Post-Camera Player ESP Loop', bridgeMarker],
   ]) {
-    assert.equal(between(vendor, start, end), between(baseline, start, end));
+    const behavior = vendor.replace(/\n-- Japanese presentation only\.[\s\S]*?(?=\n-- OLO bridge)/, '');
+    assert.equal(between(behavior, start, end), between(baseline, start, end));
   }
 });
 
@@ -196,6 +197,72 @@ test('Visuals exposes Delta ESP controls and removes the competing OLO renderer 
   assert.ok(vendor.includes('Config.Settings.MenuKey = k'));
 });
 
+test('configuration bridge round-trips real defaults and rejects invalid data atomically', async () => {
+  await checkLuau('config-validation', `
+local function enumGroup(name)
+ local group=setmetatable({},{__tostring=function() return 'Enum.'..name end})
+ for _,key in ipairs({'Unknown','U','RightControl','K','MouseButton1'}) do group[key]={Name=key,EnumType=group,__enum=true} end
+ return group
+end
+local Enum={KeyCode=enumGroup('KeyCode'),UserInputType=enumGroup('UserInputType')}
+local function typeof(value) return type(value)=='table' and value.__enum and 'EnumItem' or type(value) end
+local Color3={fromRGB=function(...) return {color={...}} end}
+${between(vendor, 'local Config = {', '-- OLO integration defaults.')}
+local HookState,ToggleStates={},{Silent=true}
+local ScreenGui={Enabled=true}
+local alive,refreshes,resets=true,0,0
+local Session={IsAlive=function() return alive end,Stop=function() alive=false end}
+local function setMenuVisible() end
+local function refreshMenuUI() refreshes+=1 end
+local function resetCombatInput() resets+=1 end
+local function makeBridge()
+${vendor.split(bridgeMarker)[1]}
+end
+local api=makeBridge()
+local original=api.ExportConfig()
+assert(original.Silent.Key.enum=='Enum.KeyCode' and original.Settings.MenuKey.name=='RightControl')
+assert(original.ESP.EnemyColor==nil)
+Config.Silent.Prediction=false; Config.ESP.MaxDistance=250; Config.Settings.MenuKey=Enum.KeyCode.K
+assert(api.ImportConfig(original))
+assert(Config.Silent.Prediction and Config.ESP.MaxDistance==12000 and Config.Settings.MenuKey==Enum.KeyCode.RightControl)
+assert(resets==1 and refreshes==1)
+original.Silent.PredX=0/0
+assert(not api.ImportConfig(original) and Config.Silent.PredX==1.05 and resets==1)
+for _,bad in ipairs({math.huge,-1,3}) do
+ original.Silent.PredX=bad; assert(not api.ImportConfig(original) and Config.Silent.PredX==1.05)
+end
+original=api.ExportConfig(); original.ESP.MaxDistance=20001
+assert(not api.ImportConfig(original) and Config.ESP.MaxDistance==12000)
+original=api.ExportConfig(); original.Silent.Mode='Bad'
+assert(not api.ImportConfig(original) and Config.Silent.Mode=='Always')
+original=api.ExportConfig(); original.Silent.Enabled='true'
+assert(not api.ImportConfig(original))
+original=api.ExportConfig(); original.Silent.Unknown=true
+assert(not api.ImportConfig(original))
+original=api.ExportConfig(); original.Settings.MenuKey={enum='Enum.KeyCode',name='Unknown'}
+assert(not api.ImportConfig(original))
+original=api.ExportConfig(); original.Settings.MenuKey={enum='Enum.UserInputType',name='MouseButton1'}
+assert(not api.ImportConfig(original))
+original=api.ExportConfig(); original.Silent.Key={enum='Enum.UserInputType',name='MouseButton1'}
+assert(api.ImportConfig(original) and Config.Silent.Key==Enum.UserInputType.MouseButton1)
+alive=false; assert(not api.ImportConfig(original))
+return true
+`);
+});
+
+test('Japanese settings labels and live status translate without changing enum or player values', async () => {
+ await checkLuau('japanese-presentation', `
+${between(vendor, 'local JapaneseText = {', 'local function localizeControl')}
+assert(japaneseText('Silent Aim')=='照準補正')
+assert(japaneseText('Hold')=='押している間')
+assert(japaneseText('RCtrl: Hide')=='RCtrl: 非表示')
+assert(japaneseText('Lock: Test Player (125m) [SAFE]')=='対象: Test Player（125m） [安全地帯]')
+assert(japaneseText('FOCUS: User (Wait)')=='固定: User（待機）')
+assert(japaneseText('TestUser123')=='TestUser123')
+return true
+`);
+});
+
 for (const first of ['ESP', 'Combat']) {
   test(`mounted OLO UI: ${first} first, one shared runtime, all Visuals controls and cleanup`, async () => {
     await checkLuau(`mounted-${first}`, `
@@ -209,12 +276,12 @@ end
 local nodes={}
 local Instance={new=function(class)
  local n={ClassName=class, children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(),
-  AbsoluteSize={X=800,Y=600}, IsLoaded=true, focused=false}
+  AbsoluteSize={X=1920,Y=1080}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
- function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name then return v end end end
+ function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
  function n:WaitForChild(name) return self:FindFirstChild(name) end
  function n:IsFocused() return self.focused end
- function n:Destroy() self.Destroying:Fire() end
+ function n:Destroy() self.destroyed=true; self.Destroying:Fire() end
  setmetatable(n,{__newindex=function(t,k,v)
   rawset(t,k,v)
   if k=='Size' then rawset(t,'AbsoluteSize',{X=v[2],Y=v[4]}) end
@@ -226,11 +293,29 @@ end}
 local playerGui=Instance.new('PlayerGui')
 playerGui.Name='PlayerGui'
 local player=Instance.new('Player'); playerGui.Parent=player
+player.Name='OLOTester'; player.DisplayName='テスト利用者'; player.UserId=12345; player.AccountAge=365
+local pendingTasks={}
+local task={spawn=function(fn) table.insert(pendingTasks,fn) end}
+local function clone(value)
+ if type(value)~='table' then return value end
+ local result={}; for key,item in pairs(value) do result[key]=clone(item) end; return result
+end
+local stored,encodedValues={},{}
+local shared={writefile=function(path,text) stored[path]=text end,readfile=function(path) assert(stored[path],'missing'); return stored[path] end}
+local function getgenv() return shared end
+local httpService={JSONEncode=function(_,data)
+ table.insert(encodedValues,clone(data)); return tostring(#encodedValues)
+end,JSONDecode=function(_,text) assert(encodedValues[tonumber(text)],'invalid JSON'); return clone(encodedValues[tonumber(text)]) end}
+local avatarFail=false
+local avatar
 local render=signal()
 local inputService={InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal()}
 local game={GetService=function(_,name)
  if name=='UserInputService' then return inputService end
- if name=='Players' then return {LocalPlayer=player} end
+ if name=='Players' then return {LocalPlayer=player,CreateHumanoidModelFromUserIdAsync=function(_,id)
+  assert(id==12345); if avatarFail then error('avatar unavailable') end; return avatar
+ end,CreateHumanoidModelFromUserId=function() error('avatar unavailable') end} end
+ if name=='HttpService' then return httpService end
  if name=='RunService' then return {RenderStepped=render} end
  error(name)
 end}
@@ -240,9 +325,15 @@ end})
 local UDim={new=function(...) return {...} end}
 local function udim2(xs,x,ys,y) return {xs,x,ys,y,X={Scale=xs,Offset=x},Y={Scale=ys,Offset=y}} end
 local UDim2={new=udim2,fromOffset=function(x,y) return udim2(0,x,0,y) end,fromScale=function(x,y) return udim2(x,0,y,0) end}
-local Color3={fromHex=function(s) return s end,new=function(...) return {...} end}
+local Color3={fromHex=function(s) return s end,new=function(...) return {...} end,fromRGB=function(...) return {...} end}
 local Vector2={zero={}}
-local Config={Silent={Enabled=false,Prediction=true,Mode='Always'},ESP={
+local Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},{__add=function(a,b) return {X=a.X+b.X,Y=a.Y+b.Y,Z=a.Z+b.Z} end}) end}
+local CFrame={new=function() return {} end,lookAt=function(a,b) return {from=a,to=b} end}
+avatar=Instance.new('Model')
+function avatar:GetDescendants() return {} end
+function avatar:PivotTo() self.pivoted=true end
+function avatar:GetBoundingBox() return {Position=Vector3.new(0,3,0)},Vector3.new(4,6,2) end
+local Config={Settings={},Silent={Enabled=false,Prediction=true,Mode='Always'},ESP={
  Enabled=false,Box='Corner',Highlights=false,HealthBar=true,Skeleton=false,Tracers=false,
  Arrows=true,TeamCheck=false,MaxDistance=12000,NameLevel=true,HealthText=true,Distance=true,
  BountyStatus=true,WeaponFruit=true,ShowSafeZone=true}}
@@ -274,22 +365,32 @@ local body=panel:FindFirstChild('Content')
 local visual=body:FindFirstChild('Visuals')
 local combatPage=body:FindFirstChild('Combat')
 local tabs=panel:FindFirstChild('Tabs')
+assert(panel.Size[2]==900 and panel.Size[4]==680)
+assert(tabs:FindFirstChild('Home').Text=='ホーム' and tabs:FindFirstChild('Settings').Text=='設定')
+local home=body:FindFirstChild('Home')
+assert(home:FindFirstChild('AvatarPreview').ClassName=='ViewportFrame')
+assert(home:FindFirstChild('AvatarStatus').Text=='アバターを読み込み中…')
+pendingTasks[1]()
+assert(avatar.pivoted and avatar.Parent.Name=='AvatarWorld')
+assert(home:FindFirstChild('AvatarStatus').Text=='あなたのRobloxアバター')
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
 local visualOptions=visual:FindFirstChild('FeatureOptions')
 local combatOptions=combatPage:FindFirstChild('FeatureOptions')
 assert(not visualOptions.Visible and not combatOptions.Visible)
 assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▶')
 assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▶')
-assert(visual.Size[4]==188 and combatPage.Size[4]==124)
+assert(visual.Size[4]==190 and combatPage.Size[4]==134)
 for _,node in ipairs(nodes) do
  if node.ClassName=='TextLabel' then assert(not string.find(node.Text,'Delta Suite',1,true)) end
 end
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
-assert(visualOptions.Visible and visual.Size[4]==878)
+assert(visualOptions.Visible and visual.Size[4]==890)
+assert(visual:FindFirstChild('OptionsHint').Position.Y.Offset==visualOptions.Position.Y.Offset+visualOptions.Size[4])
 assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▼')
 assert(not combatOptions.Visible and requests==0 and not Config.ESP.Enabled)
 combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
-assert(combatOptions.Visible and combatPage.Size[4]==382)
+assert(combatOptions.Visible and combatPage.Size[4]==414)
+assert(combatPage:FindFirstChild('OptionsHint').Position.Y.Offset==combatOptions.Position.Y.Offset+combatOptions.Size[4])
 assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▼')
 assert(requests==0 and not Config.Silent.Enabled)
 gui:FindFirstChild('ToggleOLO').Activated:Fire()
@@ -325,7 +426,7 @@ combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
 assert(not visualOptions.Visible and not combatOptions.Visible)
 assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▶')
 assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▶')
-assert(visual.Size[4]==188 and combatPage.Size[4]==124)
+assert(visual.Size[4]==190 and combatPage.Size[4]==134)
 assert(Config.ESP.Enabled and not Config.Silent.Enabled and requests==1)
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
 assert(visualOptions.Visible and Config.ESP.MaxDistance==distanceBefore)
@@ -336,7 +437,41 @@ combatOptions:FindFirstChild('CombatSettings').Activated:Fire()
 assert(shown and requests==1)
 visual:FindFirstChild('Enabled').Activated:Fire()
 assert(not Config.ESP.Enabled and not Config.Silent.Enabled)
+local configPage=body:FindFirstChild('Settings')
+local saveConfig=configPage:FindFirstChild('SaveConfig')
+local loadConfig=configPage:FindFirstChild('LoadConfig')
+local configStatus=configPage:FindFirstChild('ConfigStatus')
+-- Save complete settings and positions, then change and restore them.
+Config.Silent.Mode='Hold'; Config.Silent.Enabled=true; Config.Silent.Prediction=false
+Config.ESP.Enabled=true; Config.ESP.Box='2D'; Config.ESP.MaxDistance=3250
+panel.Position=UDim2.fromOffset(100,120)
 local launcher=gui:FindFirstChild('ToggleOLO')
+launcher.Position=UDim2.fromOffset(12,12)
+saveConfig.Activated:Fire()
+assert(stored['OLO-config-12345.json'] and string.find(configStatus.Text,'ファイルに保存',1,true))
+Config.Silent.Enabled=false; Config.Silent.Prediction=true; Config.Silent.Mode='Always'
+Config.ESP.Enabled=false; Config.ESP.Box='Off'; Config.ESP.MaxDistance=500
+panel.Position=UDim2.fromOffset(0,0)
+loadConfig.Activated:Fire()
+assert(Config.Silent.Enabled and not Config.Silent.Prediction and Config.Silent.Mode=='Hold')
+assert(Config.ESP.Enabled and Config.ESP.Box=='2D' and Config.ESP.MaxDistance==3250)
+assert(panel.Position.X.Offset==100 and panel.Position.Y.Offset==120)
+-- Malformed/account-mismatched files leave the current settings untouched.
+local savedText=stored['OLO-config-12345.json']
+stored['OLO-config-12345.json']='broken'
+loadConfig.Activated:Fire(); assert(not string.find(configStatus.Text,'読み込みました',1,true))
+assert(Config.ESP.MaxDistance==3250)
+encodedValues[tonumber(savedText)].userId=999
+stored['OLO-config-12345.json']=savedText
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
+encodedValues[tonumber(savedText)].userId=12345
+-- Filesystem failure is reported, and unsupported filesystems use session storage.
+shared.writefile=function() error('disk full') end
+saveConfig.Activated:Fire(); assert(string.find(configStatus.Text,'disk full',1,true))
+shared.writefile=nil; shared.readfile=nil
+saveConfig.Activated:Fire(); assert(string.find(configStatus.Text,'セッション内',1,true))
+Config.ESP.MaxDistance=500
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
 local handle=panel:FindFirstChild('Header'):FindFirstChild('DragHandle')
 local function mouse(kind,x,y) return {UserInputType=kind,Position={X=x,Y=y}} end
 local function dragFrom(handle,x,y,toX,toY)
@@ -367,6 +502,13 @@ local saved=panel.Position
 inputService.InputChanged:Fire(mouse('MouseMovement',10,10)); assert(panel.Position==saved)
 gui:Destroy(); assert(not alive)
 inputService.InputChanged:Fire(mouse('MouseMovement',100,100)); assert(panel.Position==saved)
+-- Avatar fetch failures remain a visible message, and late completions clean up.
+avatarFail=true; runMain(); pendingTasks[2]()
+local second=playerGui:FindFirstChild('OLO')
+assert(string.find(second:FindFirstChild('Window'):FindFirstChild('Content'):FindFirstChild('Home'):FindFirstChild('AvatarStatus').Text,'取得できません',1,true))
+avatarFail=false; runMain()
+local third=playerGui:FindFirstChild('OLO'); third:Destroy(); pendingTasks[3]()
+assert(avatar.destroyed)
 return true
 `);
   });

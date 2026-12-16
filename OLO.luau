@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.13"
+local VERSION = "v0.0.14"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -64,8 +64,8 @@ local function mount(playerGui, iconId)
 		local viewport = gui.AbsoluteSize
 		local beside = viewport.Y < 350 and viewport.X >= 390
 		local x, y = beside and 80 or 12, beside and 12 or 80
-		panel.Size = UDim2.fromOffset(math.clamp(viewport.X - x - 12, 1, 400),
-			math.clamp(viewport.Y - y - 12, 1, 258))
+		panel.Size = UDim2.fromOffset(math.clamp(viewport.X - x - 12, 1, 900),
+			math.clamp(viewport.Y - y - 12, 1, 680))
 		if not panelMoved then panel.Position = UDim2.fromOffset(x, y) end
 		clampPosition(panel, panel.Position.X.Offset, panel.Position.Y.Offset)
 		clampPosition(launcher, launcher.Position.X.Offset, launcher.Position.Y.Offset)
@@ -147,7 +147,7 @@ local function mount(playerGui, iconId)
 	local combatError
 	local visualStatus
 	local visualControls = {}
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/fb76c97633f36f2750273ffbac0e02fee3a2240d/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/842dc5ace9c0a034a6720c84aa2d793bed44a88c/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -206,24 +206,33 @@ local function mount(playerGui, iconId)
 			aim.prediction = status.Prediction
 			aim.active = status.Active
 			if aimStatus then
-				local detail = status.LastError and ("Last error: " .. tostring(status.LastError):sub(1, 96))
-					or ("Hooks: " .. tostring(status.FunctionHooks or 0) .. " | Errors: " .. tostring(status.ErrorCount or 0))
-				aimStatus.Text = "Target: " .. status.Target .. " | Active: " .. tostring(status.Active)
-					.. "\nState: " .. (status.Reason or "Unknown")
-					.. "\nTool: " .. status.Tool .. " | Mouse: " .. tostring(status.ModuleMouse)
+				local reasons = {
+					Ready = "準備完了", Disabled = "無効", Stopped = "停止中", Typing = "文字入力中",
+					["Window unfocused"] = "ウィンドウ非アクティブ", ["Update error"] = "更新エラー",
+					["No Weapon"] = "武器未装備", ["No eligible target"] = "対象なし",
+					["F skill"] = "Fスキル使用中", ["F skill holding"] = "Fスキル保持中",
+					["Movement/skill bypass"] = "移動・スキルによる一時停止", ["Excluded action"] = "対象外の操作",
+				}
+				local tools = {None = "なし", Gun = "銃", Sword = "剣", Melee = "格闘", Fruit = "フルーツ"}
+				local detail = status.LastError and ("最終エラー: " .. tostring(status.LastError):sub(1, 96))
+					or ("フック: " .. tostring(status.FunctionHooks or 0) .. " | エラー: " .. tostring(status.ErrorCount or 0))
+				aimStatus.Text = "対象: " .. (status.Target == "None" and "なし" or status.Target)
+					.. " | 動作: " .. (status.Active and "有効" or "待機")
+					.. "\n状態: " .. (reasons[status.Reason] or status.ReasonText or status.Reason or "不明")
+					.. "\n武器: " .. (tools[status.Tool] or status.Tool) .. " | マウス: " .. (status.ModuleMouse and "接続済み" or "未接続")
 					.. "\n" .. detail
 			end
 		end
 		if not combat and aimStatus then
-			aimStatus.Text = loading and "Loading runtime..."
-				or combatError and ("Load failed: " .. combatError)
-				or "Combat not loaded. Enable Silent Aim to start."
+			aimStatus.Text = loading and "機能を読み込み中…"
+				or combatError and ("読み込み失敗: " .. combatError)
+				or "照準補正を有効にすると開始します。"
 		end
 		if visualStatus then
-			visualStatus.Text = loading and "Loading Player ESP..."
-				or combatError and ("Load failed: " .. combatError)
-				or combat and (combat.GetESPSettings().Enabled and "Player ESP: ON" or "Player ESP: OFF")
-				or "Player ESP: OFF. Enable to start."
+			visualStatus.Text = loading and "プレイヤーESPを読み込み中…"
+				or combatError and ("読み込み失敗: " .. combatError)
+				or combat and (combat.GetESPSettings().Enabled and "プレイヤーESP: 有効" or "プレイヤーESP: 無効")
+				or "プレイヤーESP: 無効。有効にすると開始します。"
 		end
 		for _, sync in ipairs(visualControls) do sync() end
 	end))
@@ -266,7 +275,8 @@ local function mount(playerGui, iconId)
 		local function sync()
 			if key == "MaxDistance" and status:IsFocused() then return end
 			local value = current()
-			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
+			local names = {Corner = "コーナー", ["2D"] = "2D", Off = "非表示"}
+			status.Text = type(value) == "boolean" and (value and "有効" or "無効") or names[value] or tostring(value)
 			status.TextColor3 = value ~= false and value ~= "Off" and accent or muted
 		end
 		sync()
@@ -295,7 +305,7 @@ local function mount(playerGui, iconId)
 	end
 
 	-- Keep feature switches visible; right-click reveals their optional controls.
-	local function featureOptions(page, button, y, height)
+	local function featureOptions(page, button, y, height, title)
 		local options = create("Frame", page, {
 			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false,
 			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, height),
@@ -312,9 +322,13 @@ local function mount(playerGui, iconId)
 		else
 			create("UIPadding", button, {PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 24)})
 		end
+		local hint = label(page, title .. "を右クリックすると、オプションを開閉できます。", y, 48, 14, muted, false)
+		hint.Name = "OptionsHint"
 		local function resize()
 			arrow.Text = options.Visible and "▼" or "▶"
-			page.Size = UDim2.new(1, -6, 0, y + (options.Visible and height or 0))
+			local bottom = y + (options.Visible and height or 0)
+			hint.Position = UDim2.fromOffset(0, bottom)
+			page.Size = UDim2.new(1, -6, 0, bottom + 48)
 		end
 		button.MouseButton2Click:Connect(function()
 			options.Visible = not options.Visible
@@ -325,40 +339,147 @@ local function mount(playerGui, iconId)
 		return options
 	end
 
+	-- Account-scoped configuration. A session copy remains available without filesystem APIs.
+	local localPlayer = game:GetService("Players").LocalPlayer
+	local httpService = game:GetService("HttpService")
+	local configPath = "OLO-config-" .. tostring(localPlayer.UserId) .. ".json"
+	local configBusy = false
+	local function positionOf(target)
+		return {x = target.Position.X.Offset, y = target.Position.Y.Offset}
+	end
+	local function validPosition(value)
+		return type(value) == "table" and type(value.x) == "number" and type(value.y) == "number"
+			and value.x == value.x and value.y == value.y and math.abs(value.x) < 100000 and math.abs(value.y) < 100000
+	end
+	local function configAction(save)
+		if configBusy then return false, "処理中です。しばらくお待ちください。" end
+		configBusy = true
+		local ok, message = pcall(function()
+			local writer = env.writefile or writefile
+			local reader = env.readfile or readfile
+			env.__OLOConfigs = env.__OLOConfigs or {}
+			if save then
+				if not ensureRuntime() then error("機能を読み込めません。通信状態を確認してください。") end
+				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(),
+					window = positionOf(panel), icon = positionOf(launcher)}
+				local encoded = httpService:JSONEncode(data)
+				if type(writer) == "function" then writer(configPath, encoded) end
+				env.__OLOConfigs[configPath] = encoded
+				return type(writer) == "function" and "設定をファイルに保存しました。" or "このセッション内に保存しました（ファイル保存は未対応）。"
+			end
+			local encoded
+			if type(reader) == "function" then
+				local readOK, result = pcall(reader, configPath)
+				if readOK then encoded = result end
+			end
+			encoded = encoded or env.__OLOConfigs[configPath]
+			if not encoded then error("保存済みの設定がありません。先に保存してください。") end
+			local data = httpService:JSONDecode(encoded)
+			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
+				or not validPosition(data.window) or not validPosition(data.icon) then
+				error("設定ファイルの形式またはアカウントが一致しません。")
+			end
+			if not ensureRuntime() then error("機能を読み込めません。通信状態を確認してください。") end
+			local applied, reason = combat.ImportConfig(data.runtime)
+			if not applied then error("設定を読み込めません: " .. tostring(reason)) end
+			local state = combat.GetStatus()
+			aim.enabled, aim.prediction = state.Enabled, state.Prediction
+			panelMoved = true
+			clampPosition(panel, data.window.x, data.window.y)
+			clampPosition(launcher, data.icon.x, data.icon.y)
+			for _, sync in ipairs(visualControls) do sync() end
+			return "設定を読み込みました。"
+		end)
+		configBusy = false
+		return ok, tostring(message)
+	end
+
+	local function buildHome(page)
+		label(page, "ようこそ、" .. localPlayer.DisplayName, 4, 36, 24, white, true)
+		label(page, "@" .. localPlayer.Name, 44, 28, 17, accent, false)
+		label(page, "ユーザーID: " .. tostring(localPlayer.UserId), 80, 28, 16, muted, false)
+		label(page, "アカウント作成から: " .. tostring(localPlayer.AccountAge) .. "日", 112, 28, 16, muted, false)
+		label(page, "メンバーシップ: " .. (localPlayer.MembershipType == Enum.MembershipType.Premium and "プレミアム" or "通常"), 144, 28, 16, muted, false)
+		local viewport = create("ViewportFrame", page, {
+			Name = "AvatarPreview", Position = UDim2.fromOffset(0, 188), Size = UDim2.new(1, 0, 0, 300),
+			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0,
+			Ambient = Color3.fromRGB(190, 210, 204), LightColor = Color3.fromRGB(240, 255, 250),
+			LightDirection = Vector3.new(-1, -1, -1),
+		})
+		finish(viewport, 12)
+		local avatarStatus = label(page, "アバターを読み込み中…", 496, 32, 14, muted, false)
+		avatarStatus.Name = "AvatarStatus"
+		local avatarAlive = true
+		local avatarModel
+		local world = create("WorldModel", viewport, {Name = "AvatarWorld"})
+		local camera = create("Camera", viewport, {Name = "AvatarCamera", FieldOfView = 35})
+		viewport.CurrentCamera = camera
+		local function fitAvatar()
+			if not avatarModel or not avatarAlive then return end
+			local bounds, size = avatarModel:GetBoundingBox()
+			local aspect = math.max(0.1, viewport.AbsoluteSize.X / math.max(1, viewport.AbsoluteSize.Y))
+			local distance = math.max(size.Y, size.X / aspect) * 0.6 / math.tan(math.rad(camera.FieldOfView / 2)) + size.Z / 2
+			camera.CFrame = CFrame.lookAt(bounds.Position + Vector3.new(0, size.Y * 0.05, -distance), bounds.Position)
+		end
+		local resizeAvatar = viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitAvatar)
+		gui.Destroying:Connect(function() avatarAlive = false; resizeAvatar:Disconnect() end)
+		task.spawn(function()
+			local players = game:GetService("Players")
+			local ok, model = pcall(function() return players:CreateHumanoidModelFromUserIdAsync(localPlayer.UserId) end)
+			if not ok then
+				ok, model = pcall(function() return players:CreateHumanoidModelFromUserId(localPlayer.UserId) end)
+			end
+			if not avatarAlive then if ok and model then model:Destroy() end; return end
+			if not ok or not model then avatarStatus.Text = "アバターを取得できませんでした。再起動時に再試行します。"; return end
+			local mounted = pcall(function()
+				for _, part in ipairs(model:GetDescendants()) do
+					if part:IsA("Script") or part:IsA("LocalScript") then part:Destroy()
+					elseif part:IsA("BasePart") then part.Anchored = true; part.CanCollide = false end
+				end
+				model:PivotTo(CFrame.new())
+				model.Parent = world
+				avatarModel = model
+				fitAvatar()
+			end)
+			if not mounted then
+				avatarModel = nil; model:Destroy()
+				avatarStatus.Text = "アバターを表示できませんでした。"
+				return
+			end
+			avatarStatus.Text = "あなたのRobloxアバター"
+		end)
+	end
+
 	local pages = {
-		{name = "Home", build = function(page)
-			label(page, "Welcome to OLO", 10, 30, 20, white, true)
-			label(page, "Select a tab to explore. Tap the OLO icon to hide or reopen this window.", 42, 68, 15, muted, false)
-		end},
-		{name = "Visuals", build = function(page)
-			label(page, "Player ESP", 4, 24, 16, white, true)
-			visualStatus = label(page, "Player ESP: OFF. Enable to start.", 32, 56, 12, muted, false)
-			visualOption(page, "Player ESP", "Enabled", 96, nil, false)
-			label(page, "Right-click Player ESP to show or hide options.", 142, 40, 12, muted, false)
-			local details = featureOptions(page, page:FindFirstChild("Enabled"), 188, 690)
+		{name = "Home", title = "ホーム", height = 540, build = buildHome},
+		{name = "Visuals", title = "表示", build = function(page)
+			label(page, "プレイヤーESP", 4, 28, 20, white, true)
+			visualStatus = label(page, "プレイヤーESP: 無効。有効にすると開始します。", 36, 48, 14, muted, false)
+			visualOption(page, "プレイヤーESP", "Enabled", 96, nil, false)
+			local details = featureOptions(page, page:FindFirstChild("Enabled"), 142, 700, "プレイヤーESP")
 			local options = {
-				{"Box Style", "Box", "Corner", {"Corner", "2D", "Off"}},
-				{"Chams Highlights", "Highlights", false},
-				{"Health Bar", "HealthBar", true},
-				{"Skeleton", "Skeleton", false},
-				{"Tracers", "Tracers", false},
-				{"Offscreen Arrows", "Arrows", true},
-				{"Hide Allies / Team", "TeamCheck", false},
-				{"Max Distance", "MaxDistance", 12000},
-				{"Name & Level", "NameLevel", true},
-				{"Health Text", "HealthText", true},
-				{"Distance (m)", "Distance", true},
-				{"Bounty / Safe / Ken", "BountyStatus", true},
-				{"Fruit / Tool", "WeaponFruit", true},
-				{"Show SafeZone", "ShowSafeZone", true},
+				{"ボックスの形", "Box", "Corner", {"Corner", "2D", "Off"}},
+				{"ハイライト", "Highlights", false},
+				{"体力バー", "HealthBar", true},
+				{"スケルトン", "Skeleton", false},
+				{"トレーサー", "Tracers", false},
+				{"画面外の矢印", "Arrows", true},
+				{"味方・同チームを非表示", "TeamCheck", false},
+				{"最大距離", "MaxDistance", 12000},
+				{"名前・レベル", "NameLevel", true},
+				{"体力の数値", "HealthText", true},
+				{"距離（m）", "Distance", true},
+				{"懸賞金・安全地帯・見聞色", "BountyStatus", true},
+				{"フルーツ・武器", "WeaponFruit", true},
+				{"安全地帯を表示", "ShowSafeZone", true},
 			}
 			for i, option in ipairs(options) do
 				visualOption(details, option[1], option[2], (i - 1) * 46, option[4], option[3])
 			end
-			label(details, "Tap to change. Enter max distance (250–20000, step 250).", 644, 44, 12, muted, false)
+			label(details, "クリックで変更。最大距離は250〜20000を250刻みで入力できます。", 644, 48, 14, muted, false)
 		end},
-		{name = "Combat", build = function(page)
-			label(page, "Combat", 0, 26, 16, white, true)
+		{name = "Combat", title = "戦闘", build = function(page)
+			label(page, "戦闘", 0, 28, 20, white, true)
 			local function toggle(parent, title, key, y)
 				local button = create("TextButton", parent, {
 					Name = key, Text = "", TextSize = 14,
@@ -368,18 +489,17 @@ local function mount(playerGui, iconId)
 				})
 				finish(button, 6)
 				table.insert(aimConnections, runService.RenderStepped:Connect(function()
-					button.Text = title .. (aim[key] and ": ON" or ": OFF")
+					button.Text = title .. (aim[key] and ": 有効" or ": 無効")
 					button.TextColor3 = aim[key] and accent or muted
 				end))
 				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
 				return button
 			end
-			local enabled = toggle(page, "Silent Aim", "enabled", 32)
-			label(page, "Right-click Silent Aim to show or hide options.", 78, 40, 12, muted, false)
-			local details = featureOptions(page, enabled, 124, 258)
-			toggle(details, "3D prediction", "prediction", 0)
+			local enabled = toggle(page, "照準補正", "enabled", 40)
+			local details = featureOptions(page, enabled, 86, 280, "照準補正")
+			toggle(details, "3D予測", "prediction", 0)
 			local settings = create("TextButton", details, {
-				Name = "CombatSettings", Text = "Combat settings", TextSize = 14,
+				Name = "CombatSettings", Text = "戦闘の詳細設定", TextSize = 16,
 				Font = Enum.Font.GothamMedium, TextColor3 = white,
 				BackgroundColor3 = background, BorderSizePixel = 0,
 				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 46),
@@ -388,15 +508,29 @@ local function mount(playerGui, iconId)
 			settings.Activated:Connect(function()
 				if ensureRuntime() then combat.ShowSettings() end
 			end)
-			aimStatus = label(details, "Combat not loaded.", 92, 80, 13, accent, false)
-			label(details, "Open Combat settings for targeting, prediction and key bindings. Player ESP is in Visuals. Changes apply immediately.", 178, 76, 12, muted, false)
+			aimStatus = label(details, "戦闘機能は未読み込みです。", 92, 96, 14, accent, false)
+			label(details, "詳細設定では対象・予測・キー割り当てを変更できます。プレイヤーESPは「表示」にあります。変更はすぐに反映されます。", 196, 76, 14, muted, false)
 		end},
-		{name = "Settings", build = function(page)
-			label(page, "Interface", 10, 30, 20, white, true)
-			label(page, "Language", 48, 26, 15, muted, false)
-			local language = label(page, "English", 48, 26, 15, white, true)
-			language.TextXAlignment = Enum.TextXAlignment.Right
-			label(page, "No adjustable settings yet.", 80, 30, 14, muted, false)
+		{name = "Settings", title = "設定", height = 340, build = function(page)
+			label(page, "設定の保存・読み込み", 4, 36, 24, white, true)
+			label(page, "言語: 日本語", 48, 28, 16, muted, false)
+			label(page, "表示・戦闘の全オプションと、ウィンドウ・アイコンの位置を保存します。読み込むと保存時の有効・無効も復元されます。", 88, 64, 16, muted, false)
+			local status = label(page, "保存先: " .. configPath, 224, 80, 14, muted, false)
+			status.Name = "ConfigStatus"
+			for index, spec in ipairs({{"SaveConfig", "設定を保存", true}, {"LoadConfig", "設定を読み込む", false}}) do
+				local button = create("TextButton", page, {
+					Name = spec[1], Text = spec[2], TextSize = 17, Font = Enum.Font.GothamMedium,
+					TextColor3 = spec[3] and accent or white, BackgroundColor3 = background,
+					BorderSizePixel = 0, Size = UDim2.new(0.5, -6, 0, 48),
+					Position = UDim2.new((index - 1) * 0.5, (index - 1) * 6, 0, 164),
+				})
+				finish(button, 8)
+				button.Activated:Connect(function()
+					local ok, message = configAction(spec[3])
+					status.Text = message .. "\n保存先: " .. configPath
+					status.TextColor3 = ok and accent or Color3.fromHex("FF9D9D")
+				end)
+			end
 		end},
 	}
 	local tabs = {}
@@ -411,7 +545,7 @@ local function mount(playerGui, iconId)
 	end
 	for i, spec in ipairs(pages) do
 		local button = create("TextButton", nav, {
-			Name = spec.name, Text = spec.name, Font = Enum.Font.GothamMedium, TextSize = 15,
+			Name = spec.name, Text = spec.title, Font = Enum.Font.GothamMedium, TextSize = 18,
 			Size = UDim2.new(1 / #pages, 0, 1, -1),
 			Position = UDim2.fromScale((i - 1) / #pages, 0),
 			BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = false,
