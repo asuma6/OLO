@@ -3046,52 +3046,13 @@ local function addKeybind(parent: Instance, label: string, getFn: () -> BindValu
     end)
 end
 
--- Create 2 Compact Pages: Silent & ESP
+-- Combat settings contain Silent Aim only. Player ESP is controlled in OLO Visuals.
 local SilentPage = Instance.new("Frame")
 SilentPage.BackgroundTransparency = 1
 SilentPage.Size = UDim2.fromScale(1, 1)
 SilentPage.Visible = true
 SilentPage.Parent = PagesHost
-
-local EspPage = Instance.new("Frame")
-EspPage.BackgroundTransparency = 1
-EspPage.Size = UDim2.fromScale(1, 1)
-EspPage.Visible = false
-EspPage.Parent = PagesHost
-
-local function makeTabButton(text: string, xOffset: number, page: Frame)
-    local b = Instance.new("TextButton")
-    b.Position = UDim2.fromOffset(xOffset, 2)
-    b.Size = UDim2.fromOffset(70, 22)
-    b.BackgroundColor3 = page.Visible and THEME.Accent or THEME.BgControl
-    b.BackgroundTransparency = page.Visible and 0.12 or 1
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.TextColor3 = page.Visible and THEME.BgMain or THEME.TextMuted
-    b.Text = text
-    b.AutoButtonColor = false
-    b.Parent = TabHolder
-    addCorner(b, 5)
-    return b
-end
-
-local TabSilentBtn = makeTabButton("Silent", 2, SilentPage)
-local TabEspBtn = makeTabButton("ESP", 74, EspPage)
-
-local function selectTab(which: string)
-    local sOn = (which == "Silent")
-    SilentPage.Visible = sOn
-    EspPage.Visible = not sOn
-    TabSilentBtn.BackgroundColor3 = sOn and THEME.Accent or THEME.BgControl
-    TabSilentBtn.BackgroundTransparency = sOn and 0.12 or 1
-    TabSilentBtn.TextColor3 = sOn and THEME.BgMain or THEME.TextMuted
-    TabEspBtn.BackgroundColor3 = (not sOn) and THEME.Accent or THEME.BgControl
-    TabEspBtn.BackgroundTransparency = (not sOn) and 0.12 or 1
-    TabEspBtn.TextColor3 = (not sOn) and THEME.BgMain or THEME.TextMuted
-end
-
-Session.Bind(TabSilentBtn.MouseButton1Click, function() selectTab("Silent") end)
-Session.Bind(TabEspBtn.MouseButton1Click, function() selectTab("ESP") end)
+TabHolder.Visible = false
 
 local function refreshMenuUI()
     for _, rf in ipairs(RefreshCallbacks) do
@@ -3236,26 +3197,8 @@ addSlider(silentRight, "Skill Speed", 100, 1500, 10, "%.0f", function() return C
 addSlider(silentRight, "Cast Lead (ms)", 0, 260, 1, "%.0fms", function() return Config.Silent.BaseLeadMs end, function(v) Config.Silent.BaseLeadMs = v end)
 addSlider(silentRight, "Hit Chance", 10, 100, 5, "%.0f%%", function() return Config.Silent.HitChance end, function(v) Config.Silent.HitChance = v end)
 
--- Populate Tab 2: ESP (Player Visuals + Compact Controls)
-local espLeft = makeColumnCard(EspPage, 0, "Player Visuals")
-addToggle(espLeft, "Player ESP", function() return Config.ESP.Enabled end, function(v) Config.ESP.Enabled = v end)
-addCycle(espLeft, "Box Style", { "Corner", "2D", "Off" }, function() return Config.ESP.Box end, function(v) Config.ESP.Box = v end)
-addToggle(espLeft, "Chams Highlights", function() return Config.ESP.Highlights end, function(v) Config.ESP.Highlights = v end)
-addToggle(espLeft, "Health Bar", function() return Config.ESP.HealthBar end, function(v) Config.ESP.HealthBar = v end)
-addToggle(espLeft, "Skeleton", function() return Config.ESP.Skeleton end, function(v) Config.ESP.Skeleton = v end)
-addToggle(espLeft, "Tracers", function() return Config.ESP.Tracers end, function(v) Config.ESP.Tracers = v end)
-addToggle(espLeft, "Offscreen Arrows", function() return Config.ESP.Arrows end, function(v) Config.ESP.Arrows = v end)
-addToggle(espLeft, "Hide Allies / Team", function() return Config.ESP.TeamCheck end, function(v) Config.ESP.TeamCheck = v end)
-addSlider(espLeft, "Max Distance", 250, 20000, 250, "%.0f", function() return Config.ESP.MaxDistance end, function(v) Config.ESP.MaxDistance = v end)
-
-local espRight = makeColumnCard(EspPage, 0.5, "Tags & Menu")
-addToggle(espRight, "Name & Level", function() return Config.ESP.NameLevel end, function(v) Config.ESP.NameLevel = v end)
-addToggle(espRight, "Health Text", function() return Config.ESP.HealthText end, function(v) Config.ESP.HealthText = v end)
-addToggle(espRight, "Distance (m)", function() return Config.ESP.Distance end, function(v) Config.ESP.Distance = v end)
-addToggle(espRight, "Bounty / Safe / Ken", function() return Config.ESP.BountyStatus end, function(v) Config.ESP.BountyStatus = v end)
-addToggle(espRight, "Fruit / Tool", function() return Config.ESP.WeaponFruit end, function(v) Config.ESP.WeaponFruit = v end)
-addToggle(espRight, "Show SafeZone", function() return Config.ESP.ShowSafeZone end, function(v) Config.ESP.ShowSafeZone = v end)
-addKeybind(espRight, "Menu Key", function() return Config.Settings.MenuKey end, function(k) Config.Settings.MenuKey = k; MenuKeyLbl.Text = formatBind(k) .. ": Hide" end)
+-- Menu controls stay with Combat; ESP controls live exclusively in OLO Visuals.
+addKeybind(silentRight, "Menu Key", function() return Config.Settings.MenuKey end, function(k) Config.Settings.MenuKey = k; MenuKeyLbl.Text = formatBind(k) .. ": Hide" end)
 
 local UnloadBtn = Instance.new("TextButton")
 UnloadBtn.Size = UDim2.new(1, 0, 0, 22)
@@ -3265,7 +3208,7 @@ UnloadBtn.TextSize = 10
 UnloadBtn.TextColor3 = Color3.fromRGB(254, 202, 202)
 UnloadBtn.Text = "Unload Script"
 UnloadBtn.AutoButtonColor = false
-UnloadBtn.Parent = espRight
+UnloadBtn.Parent = silentRight
 addCorner(UnloadBtn, 5)
 addStroke(UnloadBtn, Color3.fromRGB(153, 27, 27), 1, 0.2)
 Session.Bind(UnloadBtn.MouseButton1Click, function() Session.Stop() end)
@@ -4487,7 +4430,24 @@ end)
 ScreenGui.Enabled = false
 setMenuVisible(false)
 return {
-    Version = "OLO-Delta-1",
+    Version = "OLO-Delta-2",
+    GetESPSettings = function()
+        return table.clone(Config.ESP)
+    end,
+    SetESPOption = function(key: string, value: any)
+        if not Session.IsAlive() then return false end
+        local current = Config.ESP[key]
+        if current == nil or type(value) ~= type(current) then return false end
+        if key == "Box" then
+            if value ~= "Corner" and value ~= "2D" and value ~= "Off" then return false end
+        elseif key == "MaxDistance" then
+            if value ~= value or value < 250 or value > 20000 then return false end
+        elseif type(current) ~= "boolean" then
+            return false
+        end
+        Config.ESP[key] = value
+        return true
+    end,
     IsAlive = Session.IsAlive,
     Stop = Session.Stop,
     SetEnabled = function(value: boolean)
@@ -4504,7 +4464,6 @@ return {
     ShowSettings = function()
         ScreenGui.Enabled = true
         setMenuVisible(true)
-        selectTab("Silent")
         refreshMenuUI()
     end,
     GetStatus = function()
