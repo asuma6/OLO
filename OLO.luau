@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.5"
+local VERSION = "v0.0.6"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -99,6 +99,155 @@ local function mount(playerGui, iconId)
 	local enabled = {box = false, name = false, health = false, distance = false}
 	local overlays = {box = {}, name = {}}
 	local frameConnection
+
+	-- OLO-owned implementation: no external script is executed or copied.
+	-- Hooks are installed once and dispatch through replaceable session state.
+	local input = game:GetService("UserInputService")
+	local storage = game:GetService("ReplicatedStorage")
+	local env = type(getgenv) == "function" and getgenv() or _G
+	local aim = {enabled = false, prediction = false, alive = true, position = nil, part = nil}
+	env.__OLOAim = aim
+	local mouse = players.LocalPlayer:GetMouse()
+	local aimConnections = {}
+	local aimStatus
+	local skillKeys = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V}
+	local releasedAt = -math.huge
+	local bypassUntil = 0
+	local heldSkill = false
+	local hookCount = 0
+	local targetName = "None"
+
+	local function currentAim()
+		local state = env.__OLOAim
+		if state and state.alive and state.enabled and state.active then
+			return state
+		end
+		return nil
+	end
+
+	-- Only intercept game reads of this player's Mouse, never camera movement.
+	if env.__OLOMouseHook then
+		hookCount = hookCount + 1
+	elseif type(hookmetamethod) == "function" and type(newcclosure) == "function"
+		and type(checkcaller) == "function" then
+		local ok, err = pcall(function()
+			local original
+			original = hookmetamethod(game, "__index", newcclosure(function(object, key)
+				if not checkcaller() and rawequal(object, mouse) then
+					local state = currentAim()
+					if state and state.position then
+						if key == "Hit" then return CFrame.new(state.position) end
+						if key == "Target" then return state.part end
+					end
+				end
+				return original(object, key)
+			end))
+		end)
+		if ok then
+			env.__OLOMouseHook = true
+			hookCount = hookCount + 1
+		else
+			warn("OLO Mouse hook: " .. tostring(err))
+		end
+	end
+
+	-- MovesetV2 can obtain its aim independently of Player:GetMouse().
+	local function installMovesetHook()
+		if env.__OLOMovesetHook then return true end
+		if type(hookfunction) ~= "function" then return false end
+		local util = storage:FindFirstChild("MovesetUtil")
+		local module = util and util:FindFirstChild("Aim")
+		if not module or not module:IsA("ModuleScript") then return false end
+		local ok, err = pcall(function()
+			local api = require(module)
+			if type(api) ~= "table" or type(api.fromMouse) ~= "function" then
+				error("MovesetUtil.Aim.fromMouse unavailable")
+			end
+			local original
+			local function replacement(context, ...)
+				local state = currentAim()
+				if state and state.position then
+					if type(context) == "table" and not context.mouse and type(context.aim) == "function" then
+						return context:aim(state.position)
+					end
+					return state.position
+				end
+				return original(context, ...)
+			end
+			original = hookfunction(api.fromMouse,
+				type(newcclosure) == "function" and newcclosure(replacement) or replacement)
+		end)
+		if ok then env.__OLOMovesetHook = true else warn("OLO Moveset hook: " .. tostring(err)) end
+		return ok
+	end
+	local movesetReady = installMovesetHook()
+	local retryAt = os.clock() + 5
+
+	table.insert(aimConnections, input.InputEnded:Connect(function(event)
+		for _, key in ipairs(skillKeys) do
+			if event.KeyCode == key then releasedAt = os.clock() end
+		end
+	end))
+	table.insert(aimConnections, runService.RenderStepped:Connect(function()
+		aim.active = false
+		aim.position = nil
+		aim.part = nil
+		targetName = "None"
+		if not movesetReady and os.clock() >= retryAt then
+			retryAt = os.clock() + 5
+			movesetReady = installMovesetHook()
+		end
+		local character = players.LocalPlayer.Character
+		local origin = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local tool = character and character:FindFirstChildOfClass("Tool")
+		local pressing = false
+		for _, key in ipairs(skillKeys) do
+			pressing = pressing or input:IsKeyDown(key)
+		end
+		for _, key in ipairs({Enum.KeyCode.F, Enum.KeyCode.R, Enum.KeyCode.Q,
+			Enum.KeyCode.E, Enum.KeyCode.J, Enum.KeyCode.T, Enum.KeyCode.Y}) do
+			if input:IsKeyDown(key) then bypassUntil = os.clock() + 0.5 end
+		end
+		local holding = tool and tool:FindFirstChild("Holding")
+		if pressing then heldSkill = true end
+		local charging = heldSkill and holding and holding:IsA("BoolValue") and holding.Value
+		if not pressing and not charging then heldSkill = false end
+		local casting = pressing or charging or os.clock() - releasedAt < 0.45
+		local available = hookCount > 0 or movesetReady
+		if aim.enabled and available and origin and humanoid and humanoid.Health > 0 and tool
+			and casting and os.clock() >= bypassUntil and not input:GetFocusedTextBox() then
+			local closest = 1500
+			for _, player in ipairs(players:GetPlayers()) do
+				local model = player.Character
+				local root = model and model:FindFirstChild("HumanoidRootPart")
+				local hum = model and model:FindFirstChildOfClass("Humanoid")
+				local sameMarines = players.LocalPlayer.Team and player.Team
+					and players.LocalPlayer.Team.Name == "Marines" and player.Team.Name == "Marines"
+				if player ~= players.LocalPlayer and not sameMarines and root and hum and hum.Health > 0
+					and model:IsDescendantOf(workspace) and not model:FindFirstChildOfClass("ForceField")
+					and player:GetAttribute("InSafeZone") ~= true then
+					local distance = (root.Position - origin.Position).Magnitude
+					if distance < closest then
+						closest = distance
+						aim.part = root
+						targetName = player.DisplayName
+					end
+				end
+			end
+			if aim.part then
+				local lead = aim.prediction and math.clamp(closest / 660, 0, 0.35) or 0
+				aim.position = aim.part.Position + aim.part.AssemblyLinearVelocity * lead
+				aim.active = true
+			end
+		end
+		if aimStatus then
+			aimStatus.Text = not available and "Unavailable: executor hooks missing"
+				or ("Mouse: " .. (hookCount > 0 and "ready" or "unavailable")
+				.. " | Moveset: " .. (movesetReady and "ready" or "unavailable")
+				.. "\nTarget: " .. targetName)
+		end
+	end))
 
 	local function clear(kind)
 		for model, overlay in pairs(overlays[kind]) do
@@ -239,6 +388,9 @@ local function mount(playerGui, iconId)
 	end
 
 	gui.Destroying:Connect(function()
+		aim.alive = false
+		aim.active = false
+		for _, connection in ipairs(aimConnections) do connection:Disconnect() end
 		if frameConnection then
 			frameConnection:Disconnect()
 		end
@@ -279,6 +431,28 @@ local function mount(playerGui, iconId)
 			visualToggle(page, "Name Tag", "name", 78)
 			visualToggle(page, "Health", "health", 124)
 			visualToggle(page, "Distance", "distance", 170)
+		end},
+		{name = "Combat", height = 250, build = function(page)
+			label(page, "Silent Aim (experimental)", 0, 26, 16, white, true)
+			local function toggle(title, key, y)
+				local button = create("TextButton", page, {
+					Name = key, Text = title .. ": OFF", TextSize = 14,
+					Font = Enum.Font.GothamMedium, TextColor3 = muted,
+					BackgroundColor3 = background, BorderSizePixel = 0,
+					Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y),
+				})
+				finish(button, 6)
+				button.Activated:Connect(function()
+					aim[key] = not aim[key]
+					aim.active = false
+					button.Text = title .. (aim[key] and ": ON" or ": OFF")
+					button.TextColor3 = aim[key] and accent or muted
+				end)
+			end
+			toggle("Silent Aim", "enabled", 32)
+			toggle("Linear prediction", "prediction", 78)
+			aimStatus = label(page, "Checking hooks...", 126, 52, 13, accent, false)
+			label(page, "Z / X / C / V only. Nearest player within 1500 studs, including behind you. F and movement inputs bypass aim. Allies are not filtered yet.", 180, 68, 12, muted, false)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)
