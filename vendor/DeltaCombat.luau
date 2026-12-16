@@ -2617,7 +2617,7 @@ local MenuScale = Instance.new("UIScale")
 MenuScale.Parent = MainWin
 local function fitSettingsWindow()
     local viewport = ScreenGui.AbsoluteSize
-    MenuScale.Scale = math.clamp(math.min((viewport.X - 24) / 472, (viewport.Y - 24) / 396), 0.1, 1)
+    MenuScale.Scale = math.clamp(math.min((viewport.X - 24) / 472, (viewport.Y - 24) / 396), 0.1, 1.65)
 end
 Session.Bind(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), fitSettingsWindow)
 fitSettingsWindow()
@@ -4426,10 +4426,150 @@ Session.OnStop(function()
     end
 end)
 
+-- Japanese presentation only. Internal enum values and targeting rules stay unchanged.
+local JapaneseText = {
+    ["OLO / Combat"]="OLO / 戦闘", ["Silent Aim Core"]="照準補正の基本設定",
+    ["3D Prediction (X/Y/Z)"]="3D予測（X/Y/Z）", ["Silent Aim"]="照準補正",
+    Mode="動作モード", ["Silent Key"]="照準補正キー", ["Focus 1 Enemy"]="対象を1人に固定",
+    ["Focus Target"]="固定する対象", ["Focus Key"]="対象固定キー", ["Safe NPC / Fruit"]="NPC・果実を優先",
+    ["Auto Buso"]="武装色を自動使用", ["Skills (Z/X/C/V)"]="スキル（Z/X/C/V）",
+    ["Guns & M1"]="銃・通常攻撃", ["Auto Face on Skill"]="スキル時に向く", HitPart="狙う部位",
+    Priority="対象の優先順位", ["Sticky Lock"]="対象を維持", ["Team / Ally Check"]="味方を除外",
+    ["Ignore SafeZone"]="安全地帯を除外", ["Use FOV Circle"]="視野範囲で制限", ["Show FOV"]="視野範囲を表示",
+    ["Show Lead Dot"]="予測位置を表示", ["FOV Radius"]="視野範囲の半径", ["Max Distance"]="最大距離",
+    ["3D Prediction"]="3D予測", ["Auto Ping Lead"]="通信遅延を補正", ["Auto Gun Speed"]="弾速を自動取得",
+    ["Gravity / Air Y"]="重力・空中を補正", ["Accel / Dash Lead"]="移動・加速を予測",
+    ["Predict X"]="X方向の予測", ["Predict Y"]="Y方向の予測", ["Predict Z"]="Z方向の予測",
+    ["Skill Speed"]="スキル速度", ["Cast Lead (ms)"]="発動の先読み（ms）", ["Hit Chance"]="命中率",
+    ["Menu Key"]="メニューキー", ["Unload Script"]="機能を終了", None="なし", Always="常時",
+    Hold="押している間", Toggle="切り替え", Chest="胸", RootPart="胴体の中心", ["Closest Body"]="最も近い部位",
+    Crosshair="照準に近い順", Closest="距離が近い順", ["Lowest HP"]="体力が少ない順",
+    Auto="自動", ["Auto (Next)"]="自動（次の対象）", ["Silent: Standby"]="照準補正: 待機",
+    ["Target: None  |  Standby"]="対象: なし | 待機", ["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください",
+    ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
+}
+local JapaneseReasons = {
+    ["No camera"]="カメラなし", ["NPC Aim"]="NPCを照準中", ["Waiting for activation key"]="操作キー待ち",
+    Respawning="リスポーン中", ["Window unfocused"]="ウィンドウ非アクティブ", Typing="文字入力中",
+    ["No Weapon"]="武器未装備", ["Focus target unavailable"]="固定対象を取得できません", ["No eligible target"]="対象なし",
+    ["Chat/Box"]="チャット入力中", Dialogue="会話中", ["Menu Click"]="メニュー操作中", UI="画面を操作中",
+    ["Dialogue/UI"]="会話・画面操作中", Interact="操作対象を優先", ["Fruit/Drop"]="果実・ドロップを優先",
+    ["NPC/Fruit"]="NPC・果実を優先", NPC="NPCを優先", ["Movement/ability key"]="移動・能力キー操作中",
+    ["Movement/skill release"]="移動・スキル解放直後", ["Fruit M1"]="果実の通常攻撃中",
+    ["Fruit M1 release"]="果実の通常攻撃直後", ["Waiting for combat skill"]="戦闘スキル待ち",
+    Disabled="無効", Ready="準備完了", Stopped="停止中", ["Update error"]="更新エラー",
+    ["F skill"]="Fスキル使用中", ["F skill holding"]="Fスキル保持中", ["Excluded action"]="対象外の操作",
+    ["Movement/skill bypass"]="移動・スキルによる一時停止",
+}
+local function japaneseText(text)
+    if JapaneseText[text] then return JapaneseText[text] end
+    if JapaneseReasons[text] then return JapaneseReasons[text] end
+    local key = text:match("^(.-): Hide$")
+    if key then return key .. ": 非表示" end
+    local target, distance, suffix = text:match("^FOCUS: (.*) %((%d+)m%)(.*)$")
+    if target then return "固定: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+    target, distance, suffix = text:match("^Lock: (.*) %((%d+)m%)(.*)$")
+    if target then return "対象: " .. target .. "（" .. distance .. "m）" .. suffix:gsub("SAFE", "安全地帯") end
+    target = text:match("^FOCUS: (.*) %(Draw Weapon%)$")
+    if target then return "固定: " .. target .. "（武器未装備）" end
+    target = text:match("^FOCUS: (.*) %(Wait%)$")
+    if target then return "固定: " .. target .. "（待機）" end
+    local reason = text:match("^Silent: Safe %((.*)%)$")
+    if reason then return "照準補正: 一時停止（" .. (JapaneseReasons[reason] or reason) .. "）" end
+    return text
+end
+local function localizeControl(control)
+    if not control:IsA("TextLabel") and not control:IsA("TextButton") and not control:IsA("TextBox") then return end
+    local updating = false
+    local function sync()
+        if updating then return end
+        local translated = japaneseText(control.Text)
+        if translated ~= control.Text then updating = true; control.Text = translated; updating = false end
+    end
+    sync()
+    Session.Bind(control:GetPropertyChangedSignal("Text"), sync)
+end
+for _, control in ipairs(ScreenGui:GetDescendants()) do localizeControl(control) end
+Session.Bind(ScreenGui.DescendantAdded, localizeControl)
+
 -- OLO bridge. Keep upstream algorithms intact and expose their own live state.
 ScreenGui.Enabled = false
 setMenuVisible(false)
+-- JSON-safe settings bridge. Validate every value before applying any of them.
+local ConfigRanges = {
+    Silent = {MaxDistance={150,3500}, FOV={30,650}, HitChance={10,100},
+        ProjSpeed={100,1500}, BaseLeadMs={0,260}, PredX={0,2.2}, PredY={0,2.2}, PredZ={0,2.2}},
+    ESP = {MaxDistance={250,20000}},
+    Settings = {FontSize={10,24}, MenuTransparency={0,1}},
+}
+local ConfigChoices = {
+    Mode={Always=true,Hold=true,Toggle=true}, TargetPart={Chest=true,RootPart=true,["Closest Body"]=true},
+    Priority={Crosshair=true,Closest=true,["Lowest HP"]=true}, Box={Corner=true,["2D"]=true,Off=true},
+}
+local function exportConfig()
+    local result = {}
+    for _, group in ipairs({"Silent", "ESP", "Settings"}) do
+        result[group] = {}
+        for key, value in pairs(Config[group] or {}) do
+            if typeof(value) == "EnumItem" then
+                result[group][key] = {enum = tostring(value.EnumType), name = value.Name}
+            elseif type(value) == "boolean" or type(value) == "number" or type(value) == "string" then
+                result[group][key] = value
+            end
+        end
+    end
+    return result
+end
+local function importConfig(data)
+    if not Session.IsAlive() or type(data) ~= "table" then return false, "設定形式が不正です。" end
+    local pending = {}
+    for _, group in ipairs({"Silent", "ESP", "Settings"}) do
+        if type(data[group]) ~= "table" then return false, "設定グループがありません: " .. group end
+        pending[group] = {}
+        for key, value in pairs(data[group]) do
+            local current = Config[group] and Config[group][key]
+            if current == nil then return false, "不明な設定: " .. tostring(key) end
+            if typeof(current) == "EnumItem" then
+                local expected = tostring(current.EnumType)
+                if type(value) ~= "table" or (value.enum ~= "Enum.KeyCode" and value.enum ~= "Enum.UserInputType")
+                    or type(value.name) ~= "string" then return false, "キー設定が不正です。" end
+                local ok, item = pcall(function()
+                    local enumType = value.enum == "Enum.KeyCode" and Enum.KeyCode or Enum.UserInputType
+                    return enumType[value.name]
+                end)
+                if not ok or not item or (group == "Settings" and (value.enum ~= expected or item == Enum.KeyCode.Unknown)) then
+                    return false, "未対応のキーです。"
+                end
+                value = item
+            elseif type(value) ~= type(current) then
+                return false, "設定の型が不正です: " .. key
+            elseif type(value) == "number" then
+                local range = ConfigRanges[group][key]
+                if not range or value ~= value or value < range[1] or value > range[2] then
+                    return false, "設定値が範囲外です: " .. key
+                end
+            elseif type(value) == "string" then
+                if not ConfigChoices[key] or not ConfigChoices[key][value] then return false, "選択肢が不正です: " .. key end
+            elseif type(value) ~= "boolean" then
+                return false, "未対応の設定です: " .. key
+            end
+            pending[group][key] = value
+        end
+    end
+    for group, values in pairs(pending) do
+        for key, value in pairs(values) do Config[group][key] = value end
+    end
+    ToggleStates.Silent = true
+    resetCombatInput()
+    if not Config.Silent.FocusOne then FocusedPlayer = nil end
+    if Config.Silent.AutoBuso then HookState.ForceBusoNow = true end
+    if MenuKeyLbl and Config.Settings then MenuKeyLbl.Text = formatBind(Config.Settings.MenuKey) .. ": 非表示" end
+    refreshMenuUI()
+    return true
+end
 return {
+    ExportConfig = exportConfig,
+    ImportConfig = importConfig,
     Version = "OLO-Delta-2",
     GetESPSettings = function()
         return table.clone(Config.ESP)
@@ -4495,6 +4635,7 @@ return {
             Active = tracking and not bypassed,
             Tracking = tracking,
             Reason = reason,
+            ReasonText = type(japaneseText) == "function" and japaneseText(reason) or reason,
             Target = target and target.DisplayName or "None",
             Tool = HookState.ToolKind ~= "" and HookState.ToolKind or "None",
             ModuleMouse = HookState.RSMouseHooked == true,
