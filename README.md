@@ -1,5 +1,9 @@
 # OLO v0.0.12
 
+## オプションの表示
+
+VisualsのPlayer ESPとCombatのSilent Aimは、主スイッチだけを表示して起動します。各スイッチを右クリックすると、その機能のオプションを展開・収納できます。左クリックは従来どおりON/OFFを切り替えます。展開・収納しても機能のON/OFFや保存中の設定値は変わりません。Visualsの見出しはPlayer ESPに統一しました。
+
 現在更新している起動用ソースは `OLO.luau` です。VisualsのPlayer ESPとCombatは、コード内でコミットを固定した `vendor/DeltaCombat.luau` を共有します。ESPまたはSilent Aimを初めて有効にしたとき、設定を変更したとき、Combat settingsを開いたときにランタイムを取得します。ESPだけを有効にしてもSilent Aimは有効になりません。GUI本体は単一のLuauファイルで管理します。
 
 ## v0.0.12のESP統合

@@ -245,16 +245,36 @@ local function mount(playerGui, iconId)
 		end)
 	end
 
+	-- Keep feature switches visible; right-click reveals their optional controls.
+	local function featureOptions(page, button, y, height)
+		local options = create("Frame", page, {
+			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false,
+			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, height),
+		})
+		local function resize()
+			page.Size = UDim2.new(1, -6, 0, y + (options.Visible and height or 0))
+		end
+		button.MouseButton2Click:Connect(function()
+			options.Visible = not options.Visible
+			body.CanvasPosition = Vector2.zero
+			resize()
+		end)
+		resize()
+		return options
+	end
+
 	local pages = {
 		{name = "Home", build = function(page)
 			label(page, "Welcome to OLO", 10, 30, 20, white, true)
 			label(page, "Select a tab to explore. Tap the OLO icon to hide or reopen this window.", 42, 68, 15, muted, false)
 		end},
-		{name = "Visuals", height = 840, build = function(page)
-			label(page, "Delta Suite / Player ESP", 4, 24, 16, white, true)
+		{name = "Visuals", build = function(page)
+			label(page, "Player ESP", 4, 24, 16, white, true)
 			visualStatus = label(page, "Player ESP: OFF. Enable to start.", 32, 56, 12, muted, false)
+			visualOption(page, "Player ESP", "Enabled", 96, nil, false)
+			label(page, "Right-click Player ESP to show or hide options.", 142, 40, 12, muted, false)
+			local details = featureOptions(page, page:FindFirstChild("Enabled"), 188, 690)
 			local options = {
-				{"Player ESP", "Enabled", false},
 				{"Box Style", "Box", "Corner", {"Corner", "2D", "Off"}},
 				{"Chams Highlights", "Highlights", false},
 				{"Health Bar", "HealthBar", true},
@@ -271,14 +291,14 @@ local function mount(playerGui, iconId)
 				{"Show SafeZone", "ShowSafeZone", true},
 			}
 			for i, option in ipairs(options) do
-				visualOption(page, option[1], option[2], 96 + (i - 1) * 46, option[4], option[3])
+				visualOption(details, option[1], option[2], (i - 1) * 46, option[4], option[3])
 			end
-			label(page, "Independent of Silent Aim. Tap to change. Enter max distance (250–20000, step 250).", 792, 44, 12, muted, false)
+			label(details, "Tap to change. Enter max distance (250–20000, step 250).", 644, 44, 12, muted, false)
 		end},
-		{name = "Combat", height = 336, build = function(page)
+		{name = "Combat", build = function(page)
 			label(page, "Combat", 0, 26, 16, white, true)
-			local function toggle(title, key, y)
-				local button = create("TextButton", page, {
+			local function toggle(parent, title, key, y)
+				local button = create("TextButton", parent, {
 					Name = key, Text = "", TextSize = 14,
 					Font = Enum.Font.GothamMedium, TextColor3 = muted,
 					BackgroundColor3 = background, BorderSizePixel = 0,
@@ -290,21 +310,24 @@ local function mount(playerGui, iconId)
 					button.TextColor3 = aim[key] and accent or muted
 				end))
 				button.Activated:Connect(function() setCombat(key, not aim[key]) end)
+				return button
 			end
-			toggle("Silent Aim", "enabled", 32)
-			toggle("3D prediction", "prediction", 78)
-			local settings = create("TextButton", page, {
+			local enabled = toggle(page, "Silent Aim", "enabled", 32)
+			label(page, "Right-click Silent Aim to show or hide options.", 78, 40, 12, muted, false)
+			local details = featureOptions(page, enabled, 124, 258)
+			toggle(details, "3D prediction", "prediction", 0)
+			local settings = create("TextButton", details, {
 				Name = "CombatSettings", Text = "Combat settings", TextSize = 14,
 				Font = Enum.Font.GothamMedium, TextColor3 = white,
 				BackgroundColor3 = background, BorderSizePixel = 0,
-				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 124),
+				Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, 46),
 			})
 			finish(settings, 6)
 			settings.Activated:Connect(function()
 				if ensureRuntime() then combat.ShowSettings() end
 			end)
-			aimStatus = label(page, "Combat not loaded.", 170, 80, 13, accent, false)
-			label(page, "Open Combat settings for targeting, prediction and key bindings. Player ESP is in Visuals. Changes apply immediately.", 256, 76, 12, muted, false)
+			aimStatus = label(details, "Combat not loaded.", 92, 80, 13, accent, false)
+			label(details, "Open Combat settings for targeting, prediction and key bindings. Player ESP is in Visuals. Changes apply immediately.", 178, 76, 12, muted, false)
 		end},
 		{name = "Settings", build = function(page)
 			label(page, "Interface", 10, 30, 20, white, true)

@@ -208,7 +208,7 @@ local function signal()
 end
 local nodes={}
 local Instance={new=function(class)
- local n={ClassName=class, children={}, Activated=signal(), Destroying=signal(), FocusLost=signal(),
+ local n={ClassName=class, children={}, Activated=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(),
   AbsoluteSize={X=800,Y=600}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name then return v end end end
@@ -271,6 +271,19 @@ local visual=body:FindFirstChild('Visuals')
 local combatPage=body:FindFirstChild('Combat')
 local tabs=panel:FindFirstChild('Tabs')
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
+local visualOptions=visual:FindFirstChild('FeatureOptions')
+local combatOptions=combatPage:FindFirstChild('FeatureOptions')
+assert(not visualOptions.Visible and not combatOptions.Visible)
+assert(visual.Size[4]==188 and combatPage.Size[4]==124)
+for _,node in ipairs(nodes) do
+ if node.ClassName=='TextLabel' then assert(not string.find(node.Text,'Delta Suite',1,true)) end
+end
+visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
+assert(visualOptions.Visible and visual.Size[4]==878)
+assert(not combatOptions.Visible and requests==0 and not Config.ESP.Enabled)
+combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
+assert(combatOptions.Visible and combatPage.Size[4]==382)
+assert(requests==0 and not Config.Silent.Enabled)
 gui:FindFirstChild('ToggleOLO').Activated:Fire()
 tabs:FindFirstChild('Visuals').Activated:Fire()
 assert(panel.Visible and visual.Visible and not combatPage.Visible)
@@ -282,13 +295,13 @@ assert(Config.Silent.Enabled==('${first}'=='Combat'))
 for _,key in ipairs({'Highlights','HealthBar','Skeleton','Tracers','Arrows','TeamCheck',
  'NameLevel','HealthText','Distance','BountyStatus','WeaponFruit','ShowSafeZone'}) do
  local old=Config.ESP[key]
- visual:FindFirstChild(key).Activated:Fire()
+ visualOptions:FindFirstChild(key).Activated:Fire()
  assert(Config.ESP[key]==not old,key)
 end
 for _,expected in ipairs({'2D','Off','Corner'}) do
- visual:FindFirstChild('Box').Activated:Fire(); assert(Config.ESP.Box==expected)
+ visualOptions:FindFirstChild('Box').Activated:Fire(); assert(Config.ESP.Box==expected)
 end
-local distance=visual:FindFirstChild('MaxDistance'):FindFirstChild('Value')
+local distance=visualOptions:FindFirstChild('MaxDistance'):FindFirstChild('Value')
 distance.focused=true; distance.Text='1750'; render:Fire(); assert(distance.Text=='1750')
 distance.focused=false; distance.FocusLost:Fire(); assert(Config.ESP.MaxDistance==1750)
 distance.Text='bad'; distance.FocusLost:Fire(); assert(distance.Text=='1750')
@@ -298,6 +311,19 @@ if not Config.Silent.Enabled then combatPage:FindFirstChild('enabled').Activated
 assert(Config.Silent.Enabled and Config.ESP.Enabled and requests==1)
 combatPage:FindFirstChild('enabled').Activated:Fire()
 assert(not Config.Silent.Enabled and Config.ESP.Enabled)
+local distanceBefore=Config.ESP.MaxDistance
+visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
+combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
+assert(not visualOptions.Visible and not combatOptions.Visible)
+assert(visual.Size[4]==188 and combatPage.Size[4]==124)
+assert(Config.ESP.Enabled and not Config.Silent.Enabled and requests==1)
+visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
+assert(visualOptions.Visible and Config.ESP.MaxDistance==distanceBefore)
+combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
+combatOptions:FindFirstChild('prediction').Activated:Fire()
+assert(not Config.Silent.Prediction)
+combatOptions:FindFirstChild('CombatSettings').Activated:Fire()
+assert(shown and requests==1)
 visual:FindFirstChild('Enabled').Activated:Fire()
 assert(not Config.ESP.Enabled and not Config.Silent.Enabled)
 gui:Destroy(); assert(not alive)
