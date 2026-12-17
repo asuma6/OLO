@@ -954,386 +954,143 @@ for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
 }
 
 
-const bountyController = between(main, '-- Auto Bounty controller:', '-- End Auto Bounty controller.').replace('-- Auto Bounty controller: shared targeting, movement and configured macro skills.', '');
-const bountyFixture = utilityFixture + macroController + `
-game.GetService=originalService
-localSettings.Fly={Enabled=false}; localSettings.AutoFollow={Enabled=false}
-players.PlayerRemoving=signal()
-players.LocalPlayer.DisplayName='Self'
-vectorMeta.__sub=function(a,b) local x,y,z=a.X-b.X,a.Y-b.Y,a.Z-b.Z; return {Magnitude=math.sqrt(x*x+y*y+z*z)} end
-root.Position=Vector3.new(0,0,0)
-local roster={players.LocalPlayer}
-players.GetPlayers=function() return roster end
-local begins,ends,loads=0,0,0
-local safeZones={}
-local worldFind=workspace.FindFirstChild
-workspace.FindFirstChild=function(self,name)
- if name=='_WorldOrigin' then return {FindFirstChild=function(_,key)
-  assert(key=='SafeZones'); return {GetChildren=function() return safeZones end}
- end} end
- return worldFind(self,name)
-end
-local combat={IsAlive=function() return true end,
- CanHunt=function(p) return p~=players.LocalPlayer and not p.Safe and not p.Ally and p.Hum.Health>0 and table.find(roster,p)~=nil end,
- BeginHunt=function() begins+=1; return true end,EndHunt=function() ends+=1 end}
-local function ensureRuntime() loads+=1 end
-local function enemy(name,distance)
- local hum={Health=100}
- local part={Position=Vector3.new(distance,0,0)}
- local model={FindFirstChild=function(_,key) if key=='HumanoidRootPart' then return part end end,
- FindFirstChildOfClass=function() return hum end}
- local p={DisplayName=name,Character=model,Hum=hum,Root=part}
- table.insert(roster,p); return p
+
+const uiController = between(main, '-- UI motion and semantic themes.', '-- End UI motion and semantic themes.');
+const uiFixture = `
+local accent,background,white,muted,line='00FFCC','090E0D','F1FAF8','A0B6B1','243833'
+local Color3={fromHex=function(hex) return hex end}
+local TweenInfo={new=function(duration,style,direction) return {duration,style,direction} end}
+local Enum={EasingStyle={Quart='Quart'},EasingDirection={Out='Out'},PlaybackState={Completed='Completed'}}
+local tweenQueue={}
+local service={Create=function(_,item,info,goals)
+ local record={Item=item,Goals=goals,Info=info}
+ record.Tween={Completed={Once=function(_,fn) record.Callback=fn end},
+  Play=function() record.Played=true end,
+  Cancel=function() record.Cancelled=true; if record.Callback then record.Callback('Cancelled') end end}
+ table.insert(tweenQueue,record); return record.Tween
+end}
+local game={GetService=function(_,name) assert(name=='TweenService'); return service end}
+local function finishTweens()
+ for _,record in ipairs(table.clone(tweenQueue)) do
+  if record.Played and not record.Cancelled and not record.Finished then
+   record.Finished=true
+   for key,value in pairs(record.Goals) do record.Item[key]=value end
+   if record.Callback then record.Callback('Completed') end
+  end
+ end
 end
 `;
 
-test('Auto Bounty: validates defaults, speed limits and three slots', async () => {
- await checkLuau('bounty-validation', bountyFixture + bountyController + `
-assert(not localSettings.AutoBounty.Enabled and bounty.Valid(localSettings.AutoBounty))
-for _,field in ipairs({'Speed','Slot'}) do
- for _,bad in ipairs({0,-1,401,math.huge,0/0,'1'}) do
-  local value=table.clone(localSettings.AutoBounty); value[field]=bad; assert(not bounty.Valid(value))
- end
+test('GUI motion: repeated goals reuse tweens and rapid reversals cancel stale completions', async () => {
+ await checkLuau('gui-motion-interruption', uiFixture + uiController + `
+local item={Value=0}; local completions=0
+ui.To(item,'Value',1,0.2,function() completions+=100 end)
+ui.To(item,'Value',1,0.2); assert(#tweenQueue==1)
+ui.To(item,'Value',0,0.1,function() completions+=1 end)
+assert(tweenQueue[1].Cancelled and item.Value==0 and completions==1)
+tweenQueue[1].Callback('Completed'); assert(completions==1)
+ui.To(item,'Value',3,0.2,function() completions+=1 end); finishTweens()
+assert(item.Value==3 and completions==2 and not ui.Active[item].Value)
+return true
+`);
+});
+
+test('GUI themes: semantic colors update live including toggled states without recoloring custom values', async () => {
+ await checkLuau('gui-theme-roles', uiFixture + uiController + `
+local item={BackgroundColor3=background,TextColor3=accent}
+ui.Track(item,{BackgroundColor3=background,TextColor3=accent})
+ui.Paint(item,'TextColor3',muted); finishTweens()
+assert(ui.SetTheme('Ocean')); finishTweens()
+assert(item.BackgroundColor3=='0B1220' and item.TextColor3=='A9BBD1' and accent=='70C8FF')
+ui.Paint(item,'TextColor3','FF9D9D'); finishTweens()
+assert(ui.SetTheme('Rose')); finishTweens(); assert(item.TextColor3=='FF9D9D')
+ui.Paint(item,'TextColor3',accent); finishTweens()
+ui.Motion=false; ui.SetTheme('Light')
+assert(item.BackgroundColor3=='F5FAF8' and item.TextColor3=='006B59')
+assert(not ui.SetTheme('missing') and ui.Theme=='Light')
+return true
+`);
+});
+
+test('GUI motion: tab changes fade the selected page and reduced motion completes immediately', async () => {
+ await checkLuau('gui-tab-motion', uiFixture + uiController + `
+local first={Visible=false,GroupTransparency=0}; local second={Visible=false,GroupTransparency=0}
+ui.Show(first,true); assert(first.Visible and first.GroupTransparency==0.18)
+ui.Show(first,false); ui.Show(second,true); ui.Show(first,true); ui.Show(second,false)
+finishTweens(); assert(first.Visible and not second.Visible and first.GroupTransparency==0)
+ui.Motion=false; ui.Show(second,true); assert(second.Visible and second.GroupTransparency==0)
+return true
+`);
+});
+
+test('GUI motion: disabling midway settles layout and executes final visibility callbacks', async () => {
+ await checkLuau('gui-reduced-motion-midway', uiFixture + uiController + `
+local item={Value=0}; local completions=0
+ui.To(item,'Value',1,0.2,function() completions+=1 end)
+ui.SetMotion(false)
+assert(item.Value==1 and completions==1 and tweenQueue[1].Cancelled and not ui.Active[item].Value)
+finishTweens(); tweenQueue[1].Callback('Completed'); assert(completions==1)
+ui.SetMotion(true); ui.To(item,'Value',2); finishTweens(); assert(item.Value==2)
+return true
+`);
+});
+
+test('GUI motion: unload cancels pending tweens and callbacks cannot change retired UI', async () => {
+ await checkLuau('gui-motion-unload', uiFixture + uiController + `
+local item={Value=0}; local completed=false
+ui.To(item,'Value',1,0.2,function() completed=true end)
+ui.Stop(); finishTweens(); tweenQueue[1].Callback('Completed')
+assert(item.Value==0 and not completed and not next(ui.Active) and not next(ui.Bindings))
+ui.To(item,'Value',2); assert(item.Value==0)
+return true
+`);
+});
+
+test('GUI options: expand and collapse remain consistent through rapid clicks and interruption', async () => {
+ const options = between(main, 'local function featureOptions(', '\n\t-- Local movement');
+ await checkLuau('gui-options-motion', uiFixture + uiController + `
+local function signal()
+ local handlers={}
+ return {Connect=function(_,fn) table.insert(handlers,fn) end,Fire=function(_,...) for _,fn in ipairs(handlers) do fn(...) end end}
 end
-local value=table.clone(localSettings.AutoBounty); value.Slot=1.5; assert(not bounty.Valid(value))
-value.Slot=3; value.Speed=400; assert(bounty.Valid(value))
-return true
-`);
-});
-
-test('Auto Bounty: closest eligible target, sticky pursuit, death and safe-zone retargeting', async () => {
- await checkLuau('bounty-targets', bountyFixture + bountyController + `
-local safe=enemy('Safe',1); safe.Safe=true
-local ally=enemy('Ally',2); ally.Ally=true
-local a=enemy('A',50); local b=enemy('B',100)
-localSettings.AutoBounty.Enabled=true; bounty.Update(0.1)
-assert(bounty.Target==a and begins==1 and not macro.Running)
-b.Root.Position=Vector3.new(10,0,0); bounty.Update(0.1); assert(bounty.Target==a)
-a.Hum.Health=0; bounty.Update(0.1); assert(bounty.Target==b and begins==2 and ends==1 and bounty.Run==macro.Running)
-b.Safe=true; bounty.Update(0.1); assert(not bounty.Target and not macro.Running and ends==2)
-return true
-`);
-});
-
-test('Auto Bounty: repeats selected slot, preserves manual macros and releases on pause', async () => {
- await checkLuau('bounty-macros', bountyFixture + bountyController + `
-local p=enemy('Target',5)
-localSettings.AutoBounty.Enabled=true; localSettings.AutoBounty.Slot=3
-bounty.Update(0.1); assert(macro.Running.Slot==3)
-local old=macro.Running; macro.Running=nil; macro.Status='Ready'; bounty.Update(0.1)
-assert(macro.Running and macro.Running~=old and macro.Running.Slot==3)
-macro.Update(0.01); assert(next(macro.Held))
-typing=true; bounty.Update(0.1); assert(not macro.Running and not next(macro.Held) and not bounty.Root)
-typing=false; macro.Start(1); local manual=macro.Running
-bounty.Update(0.1); assert(macro.Running==manual and not bounty.Target)
-macro.Stop(); bounty.Update(0.1); assert(bounty.Target==p)
-localSettings.Fly.Enabled=true; bounty.Update(0.1); assert(not bounty.Root and not macro.Running)
-localSettings.Fly.Enabled=false; bounty.Update(0.1)
-localSettings.AutoFollow.Enabled=true; bounty.Update(0.1); assert(not bounty.Root)
-return true
-`);
-});
-
-test('Auto Bounty: errors and empty slots stop, stalled targets skip, lifecycle cleanup', async () => {
- await checkLuau('bounty-cleanup', bountyFixture + bountyController + `
-local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
-bounty.Update(0.1); macro.Stop(); macro.Status='Input unavailable'; bounty.Update(0.1)
-assert(not localSettings.AutoBounty.Enabled and bounty.Status=='Input unavailable')
-for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
-localSettings.AutoBounty.Enabled=true; bounty.Update(0.1)
-assert(not localSettings.AutoBounty.Enabled and bounty.Status=='No enabled macro steps')
-localSettings.Macro[1].Steps[1].Enabled=true; localSettings.AutoBounty.Enabled=true
-bounty.Update(0.1); bounty.Update(91); assert(bounty.Skipped[p.Character] and not bounty.Root)
-bounty.Stop(); bounty.Update(0.1); assert(bounty.Root)
-players.PlayerRemoving:Fire(p); assert(not bounty.Root and not macro.Running)
-bounty.Update(0.1); players.LocalPlayer.CharacterRemoving:Fire(); assert(not bounty.Root)
-bounty.Update(0.1); gui.Destroying:Fire(); assert(not bounty.Alive and not macro.Running and not bounty.Root)
-return true
-`);
-});
-
-test('Auto Bounty: reference safe-zone markers filter and release a running target', async () => {
- await checkLuau('bounty-world-safe-zones', bountyFixture + bountyController + `
-local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
-safeZones={{IsA=function() return true end,Position=Vector3.new(405,0,0)}}
-bounty.Update(0.1); assert(not bounty.Target)
-safeZones[1].Position=Vector3.new(406,0,0)
-bounty.Update(0.1); assert(bounty.Target==p and macro.Running)
-macro.Update(0.01); assert(next(macro.Held))
-safeZones[1].Position=Vector3.new(5,0,0)
-bounty.Update(0.1); assert(not bounty.Target and not macro.Running and not next(macro.Held))
-safeZones={}; workspace.FindFirstChild=function() return nil end
-bounty.Update(0.1); assert(bounty.Target==p)
-return true
-`);
-});
-
-test('Auto Bounty: completed players stay skipped after respawn until reset', async () => {
- await checkLuau('bounty-completed', bountyFixture + bountyController + `
-local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
-bounty.Update(0.1); p.Hum.Health=0; bounty.Update(0.1)
-assert(bounty.Completed[p] and not bounty.Root)
-local replacement=enemy('Replacement',5)
-p.Character=replacement.Character; p.Hum=replacement.Hum; p.Root=replacement.Root
-table.remove(roster,#roster)
-bounty.Update(0.1); assert(not bounty.Target)
-bounty.Stop(); bounty.Update(0.1); assert(bounty.Target==p)
-return true
-`);
-});
-
-test('Auto Bounty: travel progress avoids premature skip but stalled pursuit still times out', async () => {
- await checkLuau('bounty-travel', bountyFixture + bountyController + `
-local p=enemy('Target',3000); localSettings.AutoBounty.Enabled=true
-bounty.Update(0.1)
-for i=1,40 do p.Root.Position=Vector3.new(3000-i*0.5,0,0); bounty.Update(1) end
-assert(bounty.Target==p and not bounty.Skipped[p.Character])
-bounty.Update(91); assert(not bounty.Target and bounty.Skipped[p.Character])
-return true
-`);
-});
-
-test('Auto Bounty: healing cannot extend a stalled target timer', async () => {
- await checkLuau('bounty-healing', bountyFixture + bountyController + `
-local p=enemy('Target',50); p.Hum.Health=50; localSettings.AutoBounty.Enabled=true
-bounty.Update(0.1)
-for i=1,4 do p.Hum.Health+=5; bounty.Update(24) end
-assert(not bounty.Target and bounty.Skipped[p.Character])
-return true
-`);
-});
-
-test('Auto Bounty: small knockbacks preserve held skills, large separation releases them', async () => {
- await checkLuau('bounty-cast-range', bountyFixture + bountyController + `
-local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
-localSettings.Macro[1].Steps[1].Mode='Hold'; localSettings.Macro[1].Steps[1].Hold=2
-bounty.Update(0.1); macro.Update(0.01); local run=macro.Running; assert(next(macro.Held))
-p.Root.Position=Vector3.new(20,0,0); bounty.Update(0.1)
-assert(macro.Running==run and next(macro.Held))
-p.Root.Position=Vector3.new(41,0,0); bounty.Update(0.1)
-assert(not macro.Running and not next(macro.Held) and bounty.Target==p)
-bounty.Update(0.1); assert(not macro.Running)
-p.Root.Position=Vector3.new(5,0,0); bounty.Update(0.1); assert(macro.Running)
-return true
-`);
-});
-
-test('Auto Bounty: new ranges, legacy normalization, strict population and region validation', async () => {
- await checkLuau('bounty-new-options', bountyFixture + bountyController + `
-assert(bounty.Valid({Enabled=false, Speed=200, Slot=1}))
-local legacy=bounty.Normalize({Enabled=true,Speed=200,Slot=2})
-assert(legacy.ChaseSeconds==90 and legacy.StayMinutes==10 and not legacy.Hop and legacy.M1Category=='Melee')
-for key,limits in pairs({ChaseSeconds={10,120},StayMinutes={3,15},MinPlayers={1,12},MaxPlayers={1,12}}) do
- for _,bad in ipairs({limits[1]-1,limits[2]+1,0/0,math.huge,1.5,'12'}) do
-  local state=bounty.Defaults(); state[key]=bad; assert(not bounty.Valid(state),key)
- end
+local UDim={new=function(...) return {...} end}
+local UDim2={new=function(xs,x,ys,y) return {X={Scale=xs,Offset=x},Y={Scale=ys,Offset=y}} end,
+ fromOffset=function(x,y) return {X={Scale=0,Offset=x},Y={Scale=0,Offset=y}} end}
+local Vector2={zero={}}
+Enum.Font={GothamBold='GothamBold'}
+local nodes={}
+local function create(class,parent,props)
+ local item=table.clone(props); item.ClassName=class; item.Parent=parent; item.Children={}; item.Changed=signal()
+ function item:GetPropertyChangedSignal() return self.Changed end
+ function item:FindFirstChild(name) for _,child in ipairs(self.Children) do if child.Name==name then return child end end end
+ if parent then table.insert(parent.Children,item) end
+ table.insert(nodes,item); return item
 end
-local state=bounty.Defaults(); state.MinPlayers=8; state.MaxPlayers=7; assert(not bounty.Valid(state))
-state=bounty.Defaults(); state.Region='unknown'; assert(not bounty.Valid(state))
-state=bounty.Defaults(); state.M1Category='invalid'; assert(not bounty.Valid(state))
-state=bounty.Defaults(); state.Hop='true'; assert(not bounty.Valid(state))
-state=bounty.Defaults(); state.ChaseSeconds=120; state.StayMinutes=15; assert(bounty.Valid(state))
-return true
-`);
-});
-
-test('Auto Bounty: chase expires exactly at configured boundaries even with progress', async () => {
- await checkLuau('bounty-chase-limit', bountyFixture + bountyController + `
-local p=enemy('Target',50); localSettings.AutoBounty.Enabled=true
-for _,limit in ipairs({10,120}) do
- bounty.Stop(); localSettings.AutoBounty.ChaseSeconds=limit
- bounty.Update(0.1); bounty.Update(limit-0.01); assert(bounty.Target==p)
- p.Root.Position=Vector3.new(45,0,0); bounty.Clock=bounty.Started+limit; bounty.Update(0)
- assert(not bounty.Target and bounty.Skipped[p.Character])
+local function label(parent,text,y,height)
+ return create('TextLabel',parent,{Name='Label',Text=text,Position=UDim2.fromOffset(0,y),Size=UDim2.new(1,0,0,height)})
 end
+local body={}; local page={Children={}}; local button=create('TextButton',page,{Name='Toggle',MouseButton2Click=signal()})
+` + options + `
+local options=featureOptions(page,button,46,148,'Fly')
+assert(not options.Visible and options.ClipsDescendants and options.Size.Y.Offset==0)
+button.MouseButton2Click:Fire(); assert(options.Visible)
+local first=tweenQueue[#tweenQueue]
+options.Size=UDim2.new(1,0,0,70); options.Changed:Fire(); assert(page.Size.Y.Offset==164)
+button.MouseButton2Click:Fire(); assert(first.Cancelled and options.Visible)
+button.MouseButton2Click:Fire(); finishTweens()
+assert(options.Visible and options.Size.Y.Offset==148 and page.Size.Y.Offset==242)
+button.MouseButton2Click:Fire(); finishTweens()
+assert(not options.Visible and page.Size.Y.Offset==94)
+ui.Motion=false; button.MouseButton2Click:Fire(); assert(options.Visible and options.Size.Y.Offset==148)
+button.MouseButton2Click:Fire(); assert(not options.Visible and options.Size.Y.Offset==0)
 return true
 `);
 });
 
-const hopFixture = bountyFixture + `
-game.PlaceId=2753915549; game.JobId='current'
-local teleports,requests={},{}
-local pages={}; local browserPages=nil; local teleportFail=false
-local teleportSignal=signal()
-local browser={IsA=function(_,kind) return kind=='RemoteFunction' end,InvokeServer=function(_,page) return browserPages[page] or {} end}
-local storage={FindFirstChild=function(_,key) if key=='__ServerBrowser' and browserPages then return browser end end}
-local http={UrlEncode=function(_,value) return value end,JSONDecode=function(_,body) return body end}
-local teleport={TeleportInitFailed=teleportSignal,TeleportToPlaceInstance=function(_,place,id,player)
- if teleportFail then error('teleport denied') end
- table.insert(teleports,{place=place,id=id,player=player})
-end}
-local oldService=game.GetService
-game.GetService=function(self,name)
- if name=='ReplicatedStorage' then return storage end
- if name=='HttpService' then return http end
- if name=='TeleportService' then return teleport end
- return oldService(self,name)
-end
-game.HttpGet=function(_,url) table.insert(requests,url); return table.remove(pages,1) or {data={}} end
-`;
-
-test('Auto Bounty: server filters exclude current, full, visited and unverified regions', async () => {
- await checkLuau('bounty-server-filters', hopFixture + bountyController + `
-local state=bounty.Defaults(); state.MinPlayers=2; state.MaxPlayers=10
-assert(bounty.ServerMatches({id='ok',playing=2,maxPlayers=12},state))
-for _,row in ipairs({{id='current',playing=4},{id='empty',playing=1},{id='large',playing=11},{id='full',playing=10,maxPlayers=10},{id='bad',playing='NaN'},{playing=4}}) do
- assert(not bounty.ServerMatches(row,state))
-end
-state.Region='Japan'; assert(not bounty.ServerMatches({id='unknown',playing=4},state))
-assert(bounty.ServerMatches({id='jp',Count=4,Region='Japan, Tokyo'},state))
-assert(not bounty.ServerMatches({id='sg',Count=4,Region='Singapore'},state))
-bounty.Visited={jp=true}; assert(not bounty.ServerMatches({id='jp',Count=4,Region='Japan'},state))
-return true
-`);
-});
-
-test('Auto Bounty: optional idle hop paginates and retries failures without flooding', async () => {
- await checkLuau('bounty-hop-pages', hopFixture + bountyController + `
-local state=localSettings.AutoBounty; state.Enabled=true
-bounty.Update(3); flush(); assert(#requests==0 and #teleports==0)
-state.Hop=true
-pages={{data={{id='current',playing=1,maxPlayers=12}},nextPageCursor='next'}, {data={{id='chosen',playing=4,maxPlayers=12}}}}
-bounty.Update(3); assert(bounty.HopPending); flush()
-assert(#requests==2 and requests[2]:find('cursor=next',1,true) and #teleports==1 and teleports[1].id=='chosen')
-bounty.Update(1); assert(#teleports==1)
-bounty.Update(20); flush(); assert(#teleports==1)
-bounty.Stop(); bounty.Clock+=16; pages={{data={{id='fails',playing=5,maxPlayers=12}}}}; teleportFail=true
-bounty.Hop(); flush(); assert(not bounty.HopPending and bounty.Status:find('teleport denied',1,true))
-local count=#requests; bounty.Hop(); flush(); assert(#requests==count)
-return true
-`);
-});
-
-test('Auto Bounty: asynchronous teleport failures unlock bounded retry and lifecycle cleanup', async () => {
- await checkLuau('bounty-hop-init-failure', hopFixture + bountyController + `
-local state=localSettings.AutoBounty; state.Enabled=true; state.Hop=true
-pages={{data={{id='fail',playing=4,maxPlayers=12}}}}
-bounty.Hop(); flush(); assert(bounty.HopPending)
-teleportSignal:Fire({},nil,'other'); assert(bounty.HopPending)
-teleportSignal:Fire(players.LocalPlayer,nil,'full'); assert(not bounty.HopPending and bounty.Status=='Server hop: full')
-bounty.Hop(); flush(); assert(#teleports==1)
-bounty.Clock+=16; pages={{data={{id='next',playing=4,maxPlayers=12}}}}
-bounty.Hop(); gui.Destroying:Fire(); flush(); assert(#teleports==1 and not bounty.HopPending)
-return true
-`);
-});
-
-test('Auto Bounty: region browser matches strictly and does not fallback to unknown public region', async () => {
- await checkLuau('bounty-hop-regions', hopFixture + bountyController + `
-local state=localSettings.AutoBounty; state.Enabled=true; state.Hop=true; state.Region='Japan'
-browserPages={{{Id='sg',Count=3,Region='Singapore'}}, {jp={Count=5,Region='Japan'}}}
-bounty.Hop(); flush(); assert(#requests==0 and #teleports==1 and teleports[1].id=='jp')
-bounty.Stop(); bounty.Clock+=16; browserPages=nil
-bounty.Hop(); flush(); assert(#requests==0 and #teleports==1 and bounty.Status=='No matching server with verified region')
-return true
-`);
-});
-
-test('Auto Bounty: queued hops cancel for disable, focus, changed filters and manual macros', async () => {
- await checkLuau('bounty-hop-cancel', hopFixture + bountyController + `
-local state=localSettings.AutoBounty; state.Enabled=true; state.Hop=true
-for _,cancel in ipairs({function() state.Enabled=false end,function() focused=false end,function() state.MinPlayers=2 end,function() macro.Running={} end,function() bounty.Stop() end}) do
- bounty.Clock+=16; state.Enabled=true; focused=true; state.MinPlayers=1; macro.Running=nil
- pages={{data={{id='next',playing=4,maxPlayers=12}}}}
- bounty.Hop(); cancel(); flush(); assert(#requests==0 and #teleports==0 and not bounty.HopPending)
-end
-return true
-`);
-});
-
-test('Auto Bounty: server stay limit overrides an existing target only with hop enabled', async () => {
- await checkLuau('bounty-hop-stay', hopFixture + bountyController + `
-local p=enemy('Target',5); local state=localSettings.AutoBounty
-state.Enabled=true; state.ChaseSeconds=120; state.StayMinutes=3; bounty.Clock=179
-bounty.Update(0.1); assert(bounty.Target==p)
-state.Hop=true; pages={{data={{id='next',playing=4,maxPlayers=12}}}}
-bounty.Update(0.9); assert(not macro.Running and not bounty.Root); flush(); assert(#teleports==1)
-return true
-`);
-});
-
-test('Auto Bounty: cooldown UI uses actual weapon and all-enabled skills without guessing', async () => {
- await checkLuau('bounty-cooldown-ui', bountyFixture + `
-local bars={Z={Visible=true,Size={X={Scale=1,Offset=0}},IsA=function(_,c) return c=='GuiObject' end}}
-local panel={FindFirstChild=function(_,key) return bars[key] and {FindFirstChild=function(_,name) return name=='Cooldown' and bars[key] end} end}
-local skills={FindFirstChild=function(_,name) return name=='Combat' and panel end}
-local mainUI={FindFirstChild=function(_,name) return name=='Skills' and skills end}
-local playerGui={FindFirstChild=function(_,name) return name=='Main' and mainUI end}
-` + bountyController + `
-local tool=weapon('Melee'); tool.Name='Combat'
-assert(bounty.Cooling({Category='Melee',Key='Z'})==true)
-bars.Z.Size.X.Scale=0; assert(bounty.Cooling({Category='Melee',Key='Z'})==false)
-bars.Z.Size.X.Offset=10; assert(bounty.Cooling({Category='Melee',Key='Z'})==true)
-bars.Z.Visible=false; assert(bounty.Cooling({Category='Melee',Key='Z'})==false)
-assert(bounty.Cooling({Category='Melee',Key='X'})==nil)
-bounty.Cooling=function(step) if step.Key=='Z' then return true end; if step.Key=='X' then return false end end
-assert(bounty.AllCooling({{Key='Z',Enabled=true},{Key='V',Enabled=false}}))
-assert(not bounty.AllCooling({{Key='Z'},{Key='X'}}))
-assert(not bounty.AllCooling({{Key='Z'},{Key='C'}}))
-assert(not bounty.AllCooling({}))
-return true
-`);
-});
-
-test('Auto Bounty: cooldown fallback equips selected M1 tool, throttles and yields to casts', async () => {
- await checkLuau('bounty-m1', bountyFixture + bountyController + `
-local p=enemy('Target',5); local state=localSettings.AutoBounty; state.Enabled=true; state.M1Category='Sword'
-local sword=weapon('Sword'); local hits,releases=0,0
-local prior=game.GetService; local failDown=false
-local input={SendMouseButtonEvent=function(_,x,y,button,down)
- assert(x==0 and y==0 and button==0)
- if down then if failDown then error('denied') end; hits+=1 else releases+=1 end
-end}
-game.GetService=function(self,name) if name=='VirtualInputManager' then return input end; return prior(self,name) end
-local findClass=character.FindFirstChildOfClass
-character.FindFirstChildOfClass=function(self,kind) if kind=='Tool' then return equippedTools[1] end; return findClass(self,kind) end
-bounty.Cooling=function() return true end
-bounty.Update(0.1); assert(hits==1 and not macro.Running and sword.Parent==character)
-bounty.Update(0.1); assert(hits==1)
-bounty.Update(0.2); assert(hits==2 and releases==2)
-busyValue=true; bounty.Update(0.3); assert(hits==2); busyValue=false
-state.M1=false; bounty.Update(0.3); assert(hits==2); state.M1=true
-bounty.Cooling=function() return false end; bounty.Update(0.3); assert(macro.Running and hits==2)
-bounty.Cooling=function() return true end; macro.Update(0.1); assert(not next(macro.Held))
-macro.Update(0.1); assert(not next(macro.Held))
-typing=true; bounty.Update(0.3); assert(hits==2 and not bounty.Root)
-typing=false; macro.Stop(); bounty.Run=nil; failDown=true; local before=releases
-bounty.Clock+=1; bounty.Punch(character,humanoid); assert(releases==before+1 and bounty.Status:find('denied',1,true))
-return true
-`);
-});
-
-test('Auto Bounty: real bridge filters targets and restores temporary Silent Aim settings', async () => {
- const bridge=vendor.split(bridgeMarker)[1];
- await checkLuau('bounty-bridge', `
-local Config={Silent={Enabled=false,Mode='Hold',FocusOne=false,UseFOV=true,TeamCheck=false,IgnoreSafeZone=false,MaxDistance=500,ApplySkills=false},ESP={},Settings={}}
-local original=table.clone(Config.Silent)
-local Players={}; local LocalPlayer={Parent=Players}; local target={Parent=Players,Character={}}
-local previous={}; local FocusedPlayer=previous; local StickyTargetPlayer=previous
-local BF={IsPlayerAlive=function(p,m) assert(m==p.Character); return not p.Dead end,
- IsAlly=function(p) return p.Ally end,IsPlayerInSafeZone=function(p,m) assert(m==p.Character); return p.Safe end}
-local alive=true; local Session={IsAlive=function() return alive end}
-local ToggleStates={Silent=false}; local ScreenGui={}; local function setMenuVisible() end
-local function refreshMenuUI() end; local function resetCombatInput() end
-local function makeBridge()
-` + bridge + `
-end
-local api=makeBridge()
-assert(not api.CanHunt(LocalPlayer) and api.CanHunt(target))
-target.Ally=true; assert(not api.CanHunt(target) and not api.BeginHunt(target)); target.Ally=false
-target.Safe=true; assert(not api.CanHunt(target)); target.Safe=false
-target.Dead=true; assert(not api.CanHunt(target)); target.Dead=false
-assert(api.BeginHunt(target) and Config.Silent.Enabled and Config.Silent.Mode=='Always')
-assert(FocusedPlayer==target and Config.Silent.FocusOne and not Config.Silent.UseFOV)
-local exported=api.ExportConfig(); assert(exported.Silent.Enabled==false and exported.Silent.Mode=='Hold')
-assert(api.BeginHunt(target)); api.EndHunt()
-for key,value in pairs(original) do assert(Config.Silent[key]==value,key) end
-assert(FocusedPlayer==previous and StickyTargetPlayer==previous and ToggleStates.Silent==false)
-api.BeginHunt(target); assert(api.ImportConfig({Silent={Enabled=true,Mode='Toggle'},ESP={},Settings={}}))
-api.EndHunt(); assert(Config.Silent.Enabled and Config.Silent.Mode=='Toggle')
-alive=false; assert(not api.CanHunt(target) and not api.BeginHunt(target))
-return true
-`);
+test('Auto Bounty removal: no controller, UI, teleport calls or runtime API survives', () => {
+ assert.doesNotMatch(main, /bounty\.|AutoBountySection|BeginHunt|EndHunt|TeleportToPlaceInstance|games\.roblox\.com/);
+ assert.doesNotMatch(vendor, /HuntSnapshot|CanHunt|BeginHunt|EndHunt/);
+ assert.match(main, /localSettings\.AutoBounty = nil/);
 });
 
 function between(source, start, end) {
@@ -1565,7 +1322,6 @@ test('b9e14ac wallpaper and supporting files remain unchanged', async () => {
  const baseline = execFileSync('git', ['show', base + ':OLO.luau'], {cwd: root, encoding: 'utf8'}).replaceAll('\r\n', '\n');
  for (const [start, end] of [
   ['	local wallpaper = create(', '	local panelMoved = false'],
-  ['		{name = "Settings"', '\n\tlocal tabs = {}'],
  ]) assert.equal(between(main, start, end), between(baseline, start, end));
  const validation = baseline.split('\n').find(line => line.includes('if type(value.Wallpaper)'));
  assert.ok(validation && main.includes(validation));
@@ -1577,10 +1333,10 @@ test('b9e14ac wallpaper and supporting files remain unchanged', async () => {
  }
 });
 
-test('manifest declares server-list host without changing other deployment metadata', async () => {
+test('manifest removes retired server-list host without changing other deployment metadata', async () => {
  const current=JSON.parse(await readFile(new URL('superbot.app.json',root),'utf8'));
  const baseline=JSON.parse(execFileSync('git',['show','b9e14ac:superbot.app.json'],{cwd:root,encoding:'utf8'}));
- assert.deepEqual(current.outboundHosts,['raw.githubusercontent.com','games.roblox.com']);
+ assert.deepEqual(current.outboundHosts,['raw.githubusercontent.com']);
  current.outboundHosts=baseline.outboundHosts; assert.deepEqual(current,baseline);
 });
 
@@ -1701,7 +1457,16 @@ local workspace={CurrentCamera=nil,DescendantAdded=signal(),GetDescendants=funct
 local lighting=Instance.new('Lighting'); lighting.GlobalShadows=true
 local pingFail=false
 local macroEvents={}
+local tweenCount=0
+local TweenInfo={new=function(...) return {...} end}
+local tweenService={Create=function(_,item,info,goals)
+ tweenCount+=1
+ local callback
+ return {Completed={Once=function(_,fn) callback=fn end},Cancel=function() end,
+ Play=function() for key,value in pairs(goals) do item[key]=value end; if callback then callback('Completed') end end}
+end}
 local game={GetService=function(_,name)
+ if name=='TweenService' then return tweenService end
  if name=='VirtualInputManager' then return {SendKeyEvent=function(_,down,key) table.insert(macroEvents,{down=down,key=key}) end} end
  if name=='Stats' then if pingFail then error('stats unavailable') end; return {Network={ServerStatsItem={['Data Ping']={GetValue=function() return 42.4 end}}}} end
  if name=='UserInputService' then return inputService end
@@ -1856,25 +1621,7 @@ crossOptions:FindFirstChild('Dot').Activated:Fire(); assert(not crossOverlay:Fin
 crossButton.Activated:Fire(); assert(not crossOverlay.Enabled)
 local ezButton=body:FindFirstChild('Combat'):FindFirstChild('AutoEZSection'):FindFirstChild('Enabled')
 assert(ezButton and ezButton:FindFirstChild('Label').Text=='Auto EZ' and requests==0)
-local huntSection=body:FindFirstChild('Combat'):FindFirstChild('AutoBountySection')
-local huntButton=huntSection:FindFirstChild('Enabled')
-local huntOptions=huntSection:FindFirstChild('FeatureOptions')
-assert(not huntOptions.Visible); huntButton.MouseButton2Click:Fire(); assert(huntOptions.Visible)
-local huntSlot=huntOptions:FindFirstChild('Slot'):FindFirstChild('Value')
-huntSlot.Text='99'; huntSlot.FocusLost:Fire(); assert(huntSlot.Text=='3')
-local huntSpeed=huntOptions:FindFirstChild('Speed'):FindFirstChild('Value')
-huntSpeed.Text='999'; huntSpeed.FocusLost:Fire(); assert(huntSpeed.Text=='400' and requests==0)
-for key,expected in pairs({ChaseSeconds='120',StayMinutes='15',MinPlayers='12',MaxPlayers='12'}) do
- local field=huntOptions:FindFirstChild(key):FindFirstChild('Value')
- field.Text='999'; field.FocusLost:Fire(); assert(field.Text==expected,key)
-end
-local chaseField=huntOptions:FindFirstChild('ChaseSeconds'):FindFirstChild('Value')
-chaseField.Text='1'; chaseField.FocusLost:Fire(); assert(chaseField.Text=='10')
-local stayField=huntOptions:FindFirstChild('StayMinutes'):FindFirstChild('Value')
-stayField.Text='1'; stayField.FocusLost:Fire(); assert(stayField.Text=='3')
-local regionRow=huntOptions:FindFirstChild('Region'); regionRow.Activated:Fire()
-local weaponRow=huntOptions:FindFirstChild('M1Category'); weaponRow.Activated:Fire()
-assert(huntOptions:FindFirstChild('Hop') and huntOptions:FindFirstChild('M1') and requests==0)
+assert(not body:FindFirstChild('Combat'):FindFirstChild('AutoBountySection'))
 for _,name in ipairs({'WalkOnWater','AutoHaki','AutoV3','AutoV4'}) do
  local section=utilityPage:FindFirstChild(name..'Section'); assert(section and section:FindFirstChild(name))
 end
@@ -2382,6 +2129,32 @@ assert(Config.ESP.MaxDistance==3250 and followSpeed.Text=='60')
 assert(not firstRoot:FindFirstChild('OLOFlyVelocity'))
 saveConfig.Activated:Fire()
 currentText=shared.__OLOConfigs['OLO-config-12345.json']
+-- Themes apply to existing controls, then round-trip with motion preferences.
+local settingsPage=body:FindFirstChild('Settings')
+local themeButton=settingsPage:FindFirstChild('Theme')
+local animations=settingsPage:FindFirstChild('Animations')
+assert(themeButton and animations and panel.BackgroundColor3=='090E0D')
+for _,hex in ipairs({'0B1220','180F16','F5FAF8','090E0D'}) do
+ themeButton.Activated:Fire(); render:Fire(0); assert(panel.BackgroundColor3==hex)
+end
+themeButton.Activated:Fire(); animations.Activated:Fire(); render:Fire(0)
+saveConfig.Activated:Fire()
+local appearanceText=shared.__OLOConfigs['OLO-config-12345.json']
+local appearance=encodedValues[tonumber(appearanceText)]
+assert(appearance.theme=='Ocean' and appearance.motion==false and not appearance.features.AutoBounty)
+themeButton.Activated:Fire(); loadConfig.Activated:Fire(); render:Fire(0)
+assert(panel.BackgroundColor3=='0B1220' and animations.Text=='Smooth animations: OFF')
+local before=tweenCount; themeButton.Activated:Fire(); render:Fire(0); assert(tweenCount==before)
+appearance.theme='invalid'; Config.ESP.MaxDistance=500
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+appearance.theme='Ocean'; appearance.motion='yes'
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+appearance.theme=nil; appearance.motion=nil; appearance.features.AutoBounty={Enabled=true,Hop=true}
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(panel.BackgroundColor3=='090E0D')
+saveConfig.Activated:Fire()
+assert(not encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])].features.AutoBounty)
+shared.__OLOConfigs['OLO-config-12345.json']=currentText
 -- Old schema-1 files without Fly/HUD fields remain loadable.
 encodedValues[tonumber(currentText)].features=nil; encodedValues[tonumber(currentText)].hud=nil; encodedValues[tonumber(currentText)].language=nil
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)

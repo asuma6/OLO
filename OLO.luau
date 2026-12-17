@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.30"
+local VERSION = "v0.0.31"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -13,6 +13,97 @@ local function mount(playerGui, iconId)
 	local white = Color3.fromHex("F1FAF8")
 	local muted = Color3.fromHex("A0B6B1")
 	local line = Color3.fromHex("243833")
+	-- UI motion and semantic themes. Repeated updates reuse goals; interrupted tweens are cancelled.
+	local ui = {Theme = "Mint", Motion = true, Alive = true,
+		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"})}
+	ui.Themes = {
+		Mint = {"00FFCC", "090E0D", "F1FAF8", "A0B6B1", "243833", "101C19"},
+		Ocean = {"70C8FF", "0B1220", "F0F6FF", "A9BBD1", "2B4059", "142238"},
+		Rose = {"FFA8C8", "180F16", "FFF1F7", "C7ABB9", "4C303F", "291B25"},
+		Light = {"006B59", "F5FAF8", "142922", "526B60", "B4C9BE", "E5EFE9"},
+	}
+	ui.Names = {"Mint", "Ocean", "Rose", "Light"}
+	ui.Service = game:GetService("TweenService")
+	ui.Palette = {accent, background, white, muted, line, Color3.fromHex("101C19")}
+	function ui.Role(color)
+		for role, value in ipairs(ui.Palette) do if color == value then return role end end
+	end
+	function ui.To(item, property, goal, duration, completed)
+		if not ui.Alive then return end
+		local active = ui.Active[item]
+		if not active then active = {}; ui.Active[item] = active end
+		local previous = active[property]
+		if previous and previous.Goal == goal then return end
+		if previous then active[property] = nil; previous.Tween:Cancel() end
+		if not ui.Motion or item[property] == goal then
+			item[property] = goal
+			if completed then completed() end
+			return
+		end
+		local tween = ui.Service:Create(item, TweenInfo.new(duration or 0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {[property] = goal})
+		local entry = {Tween = tween, Goal = goal, Completed = completed}; active[property] = entry
+		tween.Completed:Once(function(state)
+			if active[property] ~= entry then return end
+			active[property] = nil
+			if ui.Alive and state == Enum.PlaybackState.Completed and completed then completed() end
+		end)
+		tween:Play()
+	end
+	function ui.Paint(item, property, color)
+		local bindings = ui.Bindings[item]
+		if not bindings then bindings = {}; ui.Bindings[item] = bindings end
+		bindings[property] = ui.Role(color)
+		ui.To(item, property, color, 0.14)
+	end
+	function ui.Track(item, props)
+		for _, property in ipairs({"TextColor3", "BackgroundColor3", "Color", "ScrollBarImageColor3"}) do
+			if props[property] ~= nil then
+				local role = ui.Role(props[property])
+				if role then
+					ui.Bindings[item] = ui.Bindings[item] or {}; ui.Bindings[item][property] = role
+				end
+			end
+		end
+	end
+	function ui.SetTheme(name)
+		if not ui.Themes[name] then return false end
+		ui.Theme = name
+		for role, hex in ipairs(ui.Themes[name]) do ui.Palette[role] = Color3.fromHex(hex) end
+		accent, background, white, muted, line = unpack(ui.Palette)
+		for item, bindings in pairs(ui.Bindings) do
+			for property, role in pairs(bindings) do ui.To(item, property, ui.Palette[role], 0.2) end
+		end
+		return true
+	end
+	function ui.Show(page, visible)
+		page.Visible = visible
+		if visible then
+			local active = ui.Active[page]
+			if active and active.GroupTransparency then
+				local entry = active.GroupTransparency; active.GroupTransparency = nil; entry.Tween:Cancel()
+			end
+			page.GroupTransparency = ui.Motion and 0.18 or 0
+			ui.To(page, "GroupTransparency", 0, 0.18)
+		end
+	end
+	function ui.SetMotion(enabled)
+		ui.Motion = enabled
+		if enabled then return end
+		for item, active in pairs(ui.Active) do
+			for property, entry in pairs(table.clone(active)) do
+				active[property] = nil; entry.Tween:Cancel(); item[property] = entry.Goal
+				if entry.Completed then entry.Completed() end
+			end
+		end
+	end
+	function ui.Stop()
+		ui.Alive = false
+		for _, active in pairs(ui.Active) do
+			for property, entry in pairs(active) do active[property] = nil; entry.Tween:Cancel() end
+		end
+		table.clear(ui.Active); table.clear(ui.Bindings)
+	end
+	-- End UI motion and semantic themes.
 	-- Keep source strings so switching languages never translates user names or setting values.
 	local language = "en"
 	local translations = {
@@ -53,15 +144,6 @@ local function mount(playerGui, iconId)
 		["3D Prediction"]="3D予測", ["Combat Settings"]="戦闘の詳細設定",
 		["Combat runtime not loaded."]="戦闘機能は未読込です。",
 		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
-		["Auto Bounty/Honor"]="懸賞金・名誉を自動獲得", ["Macro Slot"]="使用するマクロスロット",
-		["No enabled macro steps"]="有効なマクロ枠がありません",
-		["Chase time (s)"]="追尾時間（秒）", ["Server Hop"]="サーバーホップ", ["Minimum players"]="人数の下限", ["Maximum players"]="人数の上限",
-		Region="リージョン", Any="指定なし", Japan="日本", Singapore="シンガポール", ["United States"]="米国", Germany="ドイツ", Netherlands="オランダ", ["United Kingdom"]="英国", Australia="オーストラリア",
-		["Server stay (min)"]="サーバー滞在時間（分）", ["M1 during cooldown"]="クールタイム中に通常攻撃", ["M1 weapon"]="通常攻撃の武器",
-		["Searching servers..."]="移動先サーバーを検索中…", ["Teleporting..."]="サーバー移動中…", ["No matching server"]="条件に合うサーバーがありません",
-		["No matching server with verified region"]="指定リージョンを確認できるサーバーがありません", ["Server hop timed out"]="サーバー移動がタイムアウトしました",
-		["Chase: 10-120s. Hop when no target or server stay expires (3-15 min from script start). Population is before joining, 1-12, excluding full/current servers. Region requires verified metadata; unknown regions never match. M1 only when all enabled skills show cooldown; unknown cooldowns never trigger M1."]="追尾10〜120秒。対象不在か滞在期限でホップ（起動から3〜15分）。人数は参加前の1〜12人、満員・現在のサーバーは除外。リージョン不明のサーバーは指定時に除外。全有効技のクールタイムを確認できる時だけ通常攻撃します。",
-		["Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply."]="対象の敵を追尾し、近距離で指定マクロを繰り返します。味方・安全地帯を除外。飛行・自動追尾を優先します。PvPは別途有効化してください。報酬・クールダウンはゲーム側の条件に従います。",
 		["Auto Follow"]="自動追尾",
 		["Choose a player below, or Auto (Nearest). Stop 5 studs away. Pass through obstacles only while moving to the target. Fly takes priority. Speed: 1 to 400 studs/s."]="下の一覧から対象を選択、または自動（最も近い人）。5 studs手前で停止。対象へ移動中のみ障害物をすり抜けます。飛行を優先。速度: 1〜400 studs/秒。",
 		["Follow Target"]="追尾対象", ["Auto (Nearest)"]="自動（最も近い人）",
@@ -109,6 +191,8 @@ local function mount(playerGui, iconId)
 		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
 		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
 		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
+		Theme="テーマ", Mint="ミント", Ocean="オーシャン", Rose="ローズ", Light="ライト",
+		["Smooth animations"]="スムーズなアニメーション",
 		["Wallpaper"]="壁紙", ["Wallpaper Image"]="壁紙画像", Opacity="透過率",
 		["Enter image URL or asset ID"]="画像URLまたはアセットIDを入力", ["Apply"]="適用", ["Clear"]="クリア",
 	}
@@ -181,6 +265,7 @@ local function mount(playerGui, iconId)
 		local item = Instance.new(class)
 		for key, value in pairs(props) do item[key] = value end
 		item.Parent = parent
+		ui.Track(item, props)
 		if props.Text ~= nil then registerText(item) end
 		return item
 	end
@@ -202,6 +287,7 @@ local function mount(playerGui, iconId)
 		ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	})
+	gui.Destroying:Connect(ui.Stop)
 	local launcher = create("ImageButton", gui, {
 		Name = "ToggleOLO", Size = UDim2.fromOffset(56, 56),
 		Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.new(),
@@ -320,7 +406,7 @@ local function mount(playerGui, iconId)
 	local combatError
 	local visualStatus
 	-- visualControls is declared above, before panel creation
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/37b212f156b16675e044af199b3bfdfd5ad7d764/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/fb121f30df01896b1a551b9f7f1001dc52393e11/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -450,7 +536,7 @@ local function mount(playerGui, iconId)
 			if key == "MaxDistance" and status:IsFocused() then return end
 			local value = current()
 			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
-			status.TextColor3 = value ~= false and value ~= "Off" and accent or muted
+			ui.Paint(status, "TextColor3", value ~= false and value ~= "Off" and accent or muted)
 		end
 		sync()
 		table.insert(visualControls, sync)
@@ -481,8 +567,8 @@ local function mount(playerGui, iconId)
 	-- Keep feature switches visible; right-click reveals their optional controls.
 	local function featureOptions(page, button, y, height, title)
 		local options = create("Frame", page, {
-			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false,
-			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, height),
+			Name = "FeatureOptions", BackgroundTransparency = 1, Visible = false, ClipsDescendants = true,
+			Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 0),
 		})
 		local arrow = create("TextLabel", button, {
 			Name = "OptionsArrow", Text = "▶", TextSize = 12, TextColor3 = accent,
@@ -498,16 +584,22 @@ local function mount(playerGui, iconId)
 		end
 		local hint = label(page, "Right-click " .. title .. " to show or hide options.", y, 48, 14, muted, false)
 		hint.Name = "OptionsHint"
+		local expanded = false
 		local function resize()
-			arrow.Text = options.Visible and "▼" or "▶"
-			local bottom = y + (options.Visible and height or 0)
+			local bottom = y + options.Size.Y.Offset
 			hint.Position = UDim2.fromOffset(0, bottom)
 			page.Size = UDim2.new(1, -6, 0, bottom + 48)
 		end
+		options:GetPropertyChangedSignal("Size"):Connect(resize)
 		button.MouseButton2Click:Connect(function()
-			options.Visible = not options.Visible
+			expanded = not expanded
+			options.Visible = true
+			arrow.Text = expanded and "▼" or "▶"
+			ui.To(options, "Size", UDim2.new(1, 0, 0, expanded and height or 0), expanded and 0.22 or 0.16, function()
+				options.Visible = expanded
+				resize()
+			end)
 			body.CanvasPosition = Vector2.zero
-			resize()
 		end)
 		resize()
 		return options
@@ -685,7 +777,6 @@ local function mount(playerGui, iconId)
 		if running.Next > #running.Steps then macro.Running = nil; macro.Status = "Ready"; return end
 		local step = running.Steps[running.Next]
 		if busy or step.At > running.Time then return end
-		if running.CanCast and not running.CanCast(step) then running.Next += 1; return end
 		if not macro.Equip(step.Category) then macro.Stop(); return end
 		local previousTracks = {}
 		for _, track in ipairs(macro.Tracks(humanoid)) do previousTracks[track] = true end
@@ -763,7 +854,7 @@ local function mount(playerGui, iconId)
 			utility.ApplyingSpeed = false
 			-- Blox Fruits can control locomotion separately from Humanoid.WalkSpeed.
 			-- Restrict velocity correction to grounded walking; never replace vertical velocity.
-			if not focused or inputService:GetFocusedTextBox() or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled or (localSettings.AutoBounty and localSettings.AutoBounty.Enabled)
+			if not focused or inputService:GetFocusedTextBox() or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled
 				or humanoid.Sit or humanoid.PlatformStand or humanoid.FloorMaterial == Enum.Material.Air
 				or utility.Value(character, "Busy") == true or (tonumber(utility.Value(character, "Stun")) or 0) > 0 then return end
 			local direction = humanoid.MoveDirection
@@ -793,7 +884,7 @@ local function mount(playerGui, iconId)
 			return character:GetAttribute(name)
 		end
 		function utility.Water(character, root)
-			if not localSettings.Utility.WalkOnWater or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled or (localSettings.AutoBounty and localSettings.AutoBounty.Enabled) then
+			if not localSettings.Utility.WalkOnWater or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled then
 				utility.ClearWater(); return
 			end
 			local params = RaycastParams.new()
@@ -1113,316 +1204,6 @@ local function mount(playerGui, iconId)
 	end)
 	-- End Extras controller.
 
-	-- Auto Bounty controller: shared targeting, movement and configured macro skills.
-	local bounty = {Alive = true, Clock = 0, LastLoad = -10, Status = "Ready", Skipped = {}, Completed = {}}
-	bounty.Fields = {Speed = {1, 400, 10}, Slot = {1, 3, 1}, ChaseSeconds = {10, 120, 5},
-		MinPlayers = {1, 12, 1}, MaxPlayers = {1, 12, 1}, StayMinutes = {3, 15, 1}}
-	bounty.Regions = {"Any", "Japan", "Singapore", "United States", "Germany", "Netherlands", "United Kingdom", "Australia"}
-	function bounty.Defaults()
-		return {Enabled = false, Speed = 200, Slot = 1, ChaseSeconds = 90, Hop = false,
-			MinPlayers = 1, MaxPlayers = 12, Region = "Any", StayMinutes = 10, M1 = true, M1Category = "Melee"}
-	end
-	function bounty.Normalize(state)
-		state = state or {}
-		for key, value in pairs(bounty.Defaults()) do if state[key] == nil then state[key] = value end end
-		return state
-	end
-	localSettings.AutoBounty = bounty.Defaults()
-	function bounty.Valid(state)
-		if type(state) ~= "table" or type(state.Enabled) ~= "boolean" then return false end
-		for key, range in pairs(bounty.Fields) do
-			local value = state[key]
-			if value ~= nil or key == "Speed" or key == "Slot" then
-				if type(value) ~= "number" or value ~= value or value < range[1] or value > range[2]
-					or (key ~= "Speed" and value % 1 ~= 0) then return false end
-			end
-		end
-		for _, key in ipairs({"Hop", "M1"}) do if state[key] ~= nil and type(state[key]) ~= "boolean" then return false end end
-		return (state.MinPlayers or 1) <= (state.MaxPlayers or 12)
-			and (state.Region == nil or table.find(bounty.Regions, state.Region) ~= nil)
-			and (state.M1Category == nil or table.find(macro.Categories, state.M1Category) ~= nil)
-	end
-	function bounty.Release()
-		if bounty.Run and macro.Running == bounty.Run then macro.Stop() end
-		bounty.Run = nil; bounty.Target = nil; bounty.Root = nil; bounty.Character = nil
-		if bounty.Runtime then pcall(bounty.Runtime.EndHunt); bounty.Runtime = nil end
-	end
-	function bounty.Stop()
-		bounty.Release(); bounty.Epoch = (bounty.Epoch or 0) + 1; bounty.HopPending = nil; bounty.IdleSince = nil
-		bounty.Skipped = {}; bounty.Completed = {}; bounty.Status = "Stopped"
-	end
-	-- Reference: giaphuocklg/auto-bounty, Bounty-Auto.lua (CheckSafeZone / checked / close-range pursuit).
-	-- Read its approach only; never load or execute third-party scripts.
-	function bounty.InSafeZone(part)
-		local origin = workspace:FindFirstChild("_WorldOrigin")
-		local zones = origin and origin:FindFirstChild("SafeZones")
-		if not zones then return false end
-		for _, zone in ipairs(zones:GetChildren()) do
-			if zone:IsA("BasePart") and (zone.Position - part.Position).Magnitude <= 400 then return true end
-		end
-		return false
-	end
-	-- Cooldowns are read from the game's skill UI, never guessed from a fixed timer.
-	function bounty.Cooling(step)
-		local category = step.Category or "Current"
-		local model = players.LocalPlayer.Character
-		local backpack = players.LocalPlayer:FindFirstChildOfClass("Backpack")
-		local tool
-		for _, container in ipairs({model, backpack}) do
-			for _, item in ipairs(container:GetChildren()) do
-				if item:IsA("Tool") then
-					local kind = tostring(item:GetAttribute("WeaponType") or item.ToolTip or "")
-					if kind == "Blox Fruit" or kind == "Demon Fruit" then kind = "Fruit" end
-					if kind == category or category == "Current" and container == model then tool = item; break end
-				end
-			end
-			if tool then break end
-		end
-		if not tool then return nil end
-		local main = playerGui and playerGui:FindFirstChild("Main")
-		local skills = main and main:FindFirstChild("Skills")
-		local panel = skills and skills:FindFirstChild(tool.Name)
-		local key = panel and panel:FindFirstChild(step.Key)
-		local bar = key and key:FindFirstChild("Cooldown")
-		if not bar or not bar:IsA("GuiObject") then return nil end
-		return bar.Visible and (bar.Size.X.Scale > 0 or bar.Size.X.Offset > 0)
-	end
-	function bounty.AllCooling(steps)
-		local found = false
-		for _, step in ipairs(steps) do
-			if step.Enabled ~= false then
-				found = true
-				if bounty.Cooling(step) ~= true then return false end
-			end
-		end
-		return found
-	end
-	function bounty.Punch(character, humanoid)
-		local state = localSettings.AutoBounty
-		if not state.M1 or next(macro.Held) or macro.SkillBusy(character, humanoid)
-			or bounty.Clock - (bounty.LastPunch or -1) < 0.25 then return end
-		if bounty.Run and bounty.Run.Active then return end
-		bounty.LastPunch = bounty.Clock
-		if not macro.Equip(state.M1Category or "Melee") then bounty.Status = macro.Status; return end
-		local tool = character:FindFirstChildOfClass("Tool")
-		if tool then
-			-- Match ordinary game M1 input, without moving the system cursor.
-			local input = game:GetService("VirtualInputManager")
-			local ok, reason = pcall(function() input:SendMouseButtonEvent(0, 0, 0, true, game, 1) end)
-			local released = pcall(function() input:SendMouseButtonEvent(0, 0, 0, false, game, 1) end)
-			if not ok or not released then bounty.Status = "M1: " .. tostring(reason or "Input unavailable") end
-		end
-	end
-	function bounty.ServerMatches(server, state)
-		local count, capacity = tonumber(server.playing or server.Count), tonumber(server.maxPlayers or server.MaxPlayers) or 12
-		local id = server.id or server.Id
-		if type(id) ~= "string" or id == game.JobId or bounty.Visited and bounty.Visited[id]
-			or id == "" or not count or count ~= count or capacity ~= capacity or count % 1 ~= 0 or count < state.MinPlayers or count > state.MaxPlayers or count >= capacity then return false end
-		if state.Region ~= "Any" then
-			local region = server.Region or server.region
-			if type(region) ~= "string" or not region:lower():find(state.Region:lower(), 1, true) then return false end
-		end
-		return true
-	end
-	function bounty.Hop()
-		local state = localSettings.AutoBounty
-		if not state.Hop or bounty.HopPending or bounty.Clock - (bounty.LastHop or -30) < 15 then return end
-		bounty.Release(); bounty.LastHop = bounty.Clock
-		local token = {}; bounty.HopPending = token; bounty.HopStarted = bounty.Clock
-		local epoch, character = bounty.Epoch, players.LocalPlayer.Character
-		local settings = table.clone(state)
-		local function valid()
-			local current = localSettings.AutoBounty
-			if bounty.HopPending ~= token or bounty.Epoch ~= epoch or not bounty.Alive or not aim.alive
-				or not current.Enabled or not current.Hop or not focused or inputService:GetFocusedTextBox()
-				or macro.Binding or macro.Running or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled
-				or players.LocalPlayer.Character ~= character then return false end
-			local hum = character and character:FindFirstChildOfClass("Humanoid")
-			if not hum or hum.Health <= 0 then return false end
-			for _, key in ipairs({"MinPlayers", "MaxPlayers", "Region", "StayMinutes"}) do
-				if current[key] ~= settings[key] then return false end
-			end
-			return true
-		end
-		bounty.Status = "Searching servers..."
-		task.spawn(function()
-			local ok, reason = pcall(function()
-				if not valid() then return end
-				local selected
-				local storage = game:GetService("ReplicatedStorage")
-				local browser = storage:FindFirstChild("__ServerBrowser")
-				-- Game browser can expose Region; public Roblox listings do not.
-				if browser and browser:IsA("RemoteFunction") then
-					for page = 1, 10 do
-						if not valid() then return end
-						local success, list = pcall(function() return browser:InvokeServer(page) end)
-						if not success or type(list) ~= "table" or not next(list) then break end
-						for id, entry in pairs(list) do
-							if type(entry) == "table" then
-								local row = table.clone(entry); row.id = row.id or row.Id or (type(id) == "string" and id)
-								if bounty.ServerMatches(row, settings) then selected = row.id; break end
-							end
-						end
-						if selected then break end
-					end
-				end
-				if not selected and settings.Region == "Any" then
-					local http = game:GetService("HttpService")
-					local cursor
-					for page = 1, 10 do
-						if not valid() then return end
-						local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100"
-						if cursor then url ..= "&cursor=" .. http:UrlEncode(cursor) end
-						local data = http:JSONDecode(game:HttpGet(url))
-						for _, row in ipairs(data.data or {}) do
-							if bounty.ServerMatches(row, settings) then selected = row.id; break end
-						end
-						if selected or not data.nextPageCursor or data.nextPageCursor == cursor then break end
-						cursor = data.nextPageCursor
-					end
-				end
-				if not valid() then return end
-				if not selected then
-					bounty.Status = settings.Region == "Any" and "No matching server" or "No matching server with verified region"
-					return
-				end
-				bounty.Visited = bounty.Visited or {}; bounty.Visited[selected] = true
-				game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, selected, players.LocalPlayer)
-				bounty.Status = "Teleporting..."
-			end)
-			if bounty.HopPending ~= token then return end
-			if not ok then bounty.Status = "Server hop: " .. tostring(reason) end
-			if not ok or bounty.Status ~= "Teleporting..." then bounty.HopPending = nil end
-		end)
-	end
-	function bounty.Update(dt)
-		bounty.Clock += dt
-		local state = bounty.Normalize(localSettings.AutoBounty)
-		if not bounty.Alive or not aim.alive or not state.Enabled then
-			if bounty.Runtime or bounty.Run or bounty.HopPending then bounty.Stop() end
-			return
-		end
-		local character = players.LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if not focused or inputService:GetFocusedTextBox() or macro.Binding or not root or not humanoid or humanoid.Health <= 0
-			or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled then
-			bounty.Release(); bounty.Status = "Standby"; return
-		end
-		if not combat or not combat.IsAlive() then
-			bounty.Release(); bounty.Status = "Loading runtime..."
-			if not bounty.Loading and bounty.Clock - bounty.LastLoad >= 5 then
-				bounty.Loading = true; bounty.LastLoad = bounty.Clock
-				task.spawn(function()
-					local ok = pcall(ensureRuntime)
-					bounty.Loading = nil
-					if not ok or not combat then bounty.Status = "Cannot load runtime. Check your connection." end
-				end)
-			end
-			return
-		end
-		if not combat.CanHunt or not combat.BeginHunt or not combat.EndHunt then
-			state.Enabled = false; bounty.Stop(); bounty.Status = "Cannot load runtime. Check your connection."; return
-		end
-		-- A manually started macro owns its inputs. Never cancel it or restart over it.
-		if macro.Running and macro.Running ~= bounty.Run then
-			bounty.Release(); bounty.Status = "Standby"; return
-		end
-		if bounty.Run and not macro.Running then
-			bounty.Run = nil
-			if macro.Status ~= "Ready" then
-				state.Enabled = false; bounty.Release(); bounty.Status = macro.Status; return
-			end
-		end
-		if bounty.HopPending then
-			if not state.Hop or bounty.Clock - bounty.HopStarted >= 20 then
-				bounty.HopPending = nil; bounty.Status = "Server hop timed out"
-			else return end
-		end
-		if state.Hop and bounty.Clock >= state.StayMinutes * 60 then bounty.Hop(); return end
-		local target, targetRoot = bounty.Target, bounty.Root
-		local previousHumanoid = bounty.Character and bounty.Character:FindFirstChildOfClass("Humanoid")
-		if target and previousHumanoid and previousHumanoid.Health <= 0 then bounty.Completed[target] = true end
-		local function eligible(player)
-			local model = player.Character
-			local part = model and model:FindFirstChild("HumanoidRootPart")
-			return part and combat.CanHunt(player) and not bounty.Skipped[model] and not bounty.Completed[player]
-				and not bounty.InSafeZone(part) and (part.Position - root.Position).Magnitude <= 3500
-		end
-		if not target or target.Character ~= bounty.Character or not eligible(target) then
-			bounty.Release(); target = nil
-			local distance
-			for _, player in ipairs(players:GetPlayers()) do
-				if eligible(player) then
-					local part = player.Character:FindFirstChild("HumanoidRootPart")
-					local length = (part.Position - root.Position).Magnitude
-					if not distance or length < distance then target, targetRoot, distance = player, part, length end
-				end
-			end
-			if not target then
-				bounty.IdleSince = bounty.IdleSince or bounty.Clock
-				if not state.Hop then bounty.Status = "No eligible target"
-				elseif bounty.Clock - bounty.IdleSince >= 2 then bounty.Hop() end
-				return
-			end
-			bounty.IdleSince = nil
-			bounty.Target = target; bounty.Root = targetRoot; bounty.Character = target.Character
-			bounty.Runtime = combat
-			if not combat.BeginHunt(target) then bounty.Release(); return end
-			bounty.Started = bounty.Clock; bounty.LastHealth = nil; bounty.LastProgress = bounty.Clock
-			bounty.BestDistance = (targetRoot.Position - root.Position).Magnitude
-		end
-		local health = target.Character:FindFirstChildOfClass("Humanoid").Health
-		local distance = (targetRoot.Position - root.Position).Magnitude
-		-- Closing the distance counts as progress; healing does not count as damage.
-		if bounty.LastHealth == nil or health < bounty.LastHealth or distance < bounty.BestDistance - 1 then
-			bounty.LastProgress = bounty.Clock
-		end
-		bounty.LastHealth = health
-		if distance < bounty.BestDistance - 1 then bounty.BestDistance = distance end
-		-- Skip an unreachable or invulnerable character instead of looping forever.
-		if bounty.Clock >= bounty.Started + state.ChaseSeconds then
-			bounty.Skipped[target.Character] = true; bounty.Release(); bounty.Status = "No eligible target"; return
-		end
-		bounty.Status = "Target: " .. target.DisplayName
-		-- Keep a cast running through small knockbacks; resume pursuit without starting another cast.
-		if distance > 12 then
-			if bounty.Run and distance > 40 then macro.Stop(); bounty.Run = nil end
-			return
-		end
-		if bounty.AllCooling(localSettings.Macro[state.Slot].Steps) then
-			bounty.Punch(character, humanoid); return
-		end
-		if not macro.Running then
-			local enabled = false
-			for _, step in ipairs(localSettings.Macro[state.Slot].Steps) do if step.Enabled then enabled = true; break end end
-			if not enabled then state.Enabled = false; bounty.Release(); bounty.Status = "No enabled macro steps"; return end
-			macro.Start(state.Slot); bounty.Run = macro.Running
-			if bounty.Run then bounty.Run.CanCast = function(step) return bounty.Cooling(step) ~= true end end
-			if not bounty.Run then state.Enabled = false; bounty.Release(); bounty.Status = macro.Status end
-		end
-	end
-	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
-		local ok, reason = pcall(bounty.Update, dt)
-		if not ok then localSettings.AutoBounty.Enabled = false; bounty.Stop(); bounty.Status = tostring(reason); warn("OLO Auto Bounty: " .. tostring(reason)) end
-	end))
-	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(bounty.Release))
-	table.insert(aimConnections, players.PlayerRemoving:Connect(function(player)
-		if bounty.Target == player then bounty.Release() end
-	end))
-	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(bounty.Release))
-	gui.Destroying:Connect(function() bounty.Alive = false; bounty.Stop() end)
-	pcall(function()
-		local teleport = game:GetService("TeleportService")
-		if teleport.TeleportInitFailed then
-			table.insert(aimConnections, teleport.TeleportInitFailed:Connect(function(player, _, message)
-				if player == players.LocalPlayer and bounty.HopPending then
-					bounty.HopPending = nil; bounty.Status = "Server hop: " .. tostring(message)
-				end
-			end))
-		end
-	end)
-	-- End Auto Bounty controller.
 
 	local flight, flightError
 	local followCollisions = {}
@@ -1480,9 +1261,7 @@ local function mount(playerGui, iconId)
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local camera = workspace.CurrentCamera
 		local following = localSettings.AutoFollow and localSettings.AutoFollow.Enabled and not localSettings.Fly.Enabled
-		local hunting = localSettings.AutoBounty.Enabled and bounty.Root ~= nil and not localSettings.Fly.Enabled and not localSettings.AutoFollow.Enabled
-		local offset = hunting and root and (bounty.Root.Position - root.Position) or (following and root and followOffset(root))
-		following = following or hunting
+		local offset = following and root and followOffset(root)
 		local moving = localSettings.Fly.Enabled or (following and offset ~= nil and offset ~= false)
 		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not moving
 			or not humanoid or humanoid.Health <= 0 or not camera) then stopFlight() end
@@ -1508,7 +1287,7 @@ local function mount(playerGui, iconId)
 				local distance = offset.Magnitude
 				-- Stop five studs away and cap the final step to avoid overshooting.
 				if distance > 5 then
-					direction = offset.Unit * math.min(hunting and localSettings.AutoBounty.Speed or localSettings.AutoFollow.Speed, (distance - 5) / math.max(dt or 1 / 60, 0.001))
+					direction = offset.Unit * math.min(localSettings.AutoFollow.Speed, (distance - 5) / math.max(dt or 1 / 60, 0.001))
 				end
 			else
 				local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
@@ -1523,7 +1302,7 @@ local function mount(playerGui, iconId)
 		end
 		updateFollowCollisions(character, following and direction.Magnitude > 0)
 		flight.velocity.VectorVelocity = direction
-		flight.orientation.CFrame = hunting and offset.Magnitude > 0.01 and CFrame.lookAt(root.Position, bounty.Root.Position).Rotation or camera.CFrame.Rotation
+		flight.orientation.CFrame = camera.CFrame.Rotation
 	end
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
 		focused = false
@@ -1619,7 +1398,6 @@ local function mount(playerGui, iconId)
 		local ok, reason = pcall(updateFlight, dt)
 		if not ok then
 			localSettings.Fly.Enabled = false; localSettings.AutoFollow.Enabled = false
-			localSettings.AutoBounty.Enabled = false; bounty.Stop()
 			flightError = tostring(reason); stopFlight()
 		end
 		if not localSettings.HUD.Enabled then elapsed = 0; frames = 0; return end
@@ -1638,9 +1416,8 @@ local function mount(playerGui, iconId)
 	layoutHUD()
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
-		local numeric = key == "Speed" or group == "AutoBounty" and bounty.Fields[key] ~= nil or group == "Crosshair" and extras.Fields[key] ~= nil
-		local range = group == "AutoBounty" and bounty.Fields[key] or group == "Crosshair" and extras.Fields[key]
-		local choices = group == "AutoBounty" and (key == "Region" and bounty.Regions or key == "M1Category" and macro.Categories)
+		local numeric = key == "Speed" or group == "Crosshair" and extras.Fields[key] ~= nil
+		local range = group == "Crosshair" and extras.Fields[key]
 		local minValue = range and range[1] or 1
 		local increment = range and range[3] or 10
 		local maxSpeed = range and range[2] or ((group == "AutoFollow" or group == "Utility") and 400 or 300)
@@ -1665,6 +1442,7 @@ local function mount(playerGui, iconId)
 			if numeric and (editing or value:IsFocused()) then return end
 			local current = localSettings[group][key]
 			value.Text = type(current) == "boolean" and (current and "ON" or "OFF") or tostring(current)
+			ui.Paint(value, "TextColor3", current ~= false and accent or muted)
 		end
 		table.insert(visualControls, sync); sync()
 		if numeric then
@@ -1673,8 +1451,6 @@ local function mount(playerGui, iconId)
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
 					localSettings[group][key] = math.clamp(math.floor(number + 0.5), minValue, maxSpeed)
-					if group == "AutoBounty" and key == "MinPlayers" then localSettings.AutoBounty.MaxPlayers = math.max(localSettings.AutoBounty.MaxPlayers, localSettings.AutoBounty.MinPlayers) end
-					if group == "AutoBounty" and key == "MaxPlayers" then localSettings.AutoBounty.MinPlayers = math.min(localSettings.AutoBounty.MinPlayers, localSettings.AutoBounty.MaxPlayers) end
 				end
 				editing = false
 				-- Commit even if IsFocused still reports true during the FocusLost callback.
@@ -1687,21 +1463,15 @@ local function mount(playerGui, iconId)
 					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
 				step.Activated:Connect(function()
 					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, minValue, maxSpeed)
-					if group == "AutoBounty" and key == "MinPlayers" then localSettings.AutoBounty.MaxPlayers = math.max(localSettings.AutoBounty.MaxPlayers, localSettings.AutoBounty.MinPlayers) end
-					if group == "AutoBounty" and key == "MaxPlayers" then localSettings.AutoBounty.MinPlayers = math.min(localSettings.AutoBounty.MinPlayers, localSettings.AutoBounty.MaxPlayers) end
 					value.Text = tostring(localSettings[group][key])
 				end)
 			end
 		else
 			button.Activated:Connect(function()
-				if choices then
-					local index = table.find(choices, localSettings[group][key]) or 0
-					localSettings[group][key] = choices[index % #choices + 1]
-				else localSettings[group][key] = not localSettings[group][key] end
+				localSettings[group][key] = not localSettings[group][key]
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
 				if group == "AutoFollow" then flightError = nil; stopFlight() end
 				if group == "Utility" then utility.Reset() end
-				if group == "AutoBounty" then bounty.Stop(); stopFlight() end
 				if group == "AutoEZ" then extras.Seen = {}; extras.Status = "Ready" end
 				if group == "Crosshair" then extras.Draw() end
 				if group == "HUD" then refreshHUD() end
@@ -1763,8 +1533,8 @@ local function mount(playerGui, iconId)
 			for userId, row in pairs(rows) do
 				if not present[userId] then row:Destroy(); rows[userId] = nil
 				else
-					row.TextColor3 = userId == selected and accent or white
-					row.BackgroundColor3 = userId == selected and line or background
+					ui.Paint(row, "TextColor3", userId == selected and accent or white)
+					ui.Paint(row, "BackgroundColor3", userId == selected and line or background)
 				end
 			end
 			unavailable.Visible = not present[selected]
@@ -1811,7 +1581,6 @@ local function mount(playerGui, iconId)
 				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
 		if value.AutoEZ ~= nil and (type(value.AutoEZ) ~= "table" or type(value.AutoEZ.Enabled) ~= "boolean") then return false end
-		if value.AutoBounty ~= nil and not bounty.Valid(value.AutoBounty) then return false end
 		if value.Crosshair ~= nil and not extras.Valid(value.Crosshair) then return false end
 		if value.Utility ~= nil and not utility.Valid(value.Utility) then return false end
 		if value.Macro ~= nil and not macro.Valid(value.Macro) then return false end
@@ -1830,7 +1599,7 @@ local function mount(playerGui, iconId)
 			env.__OLOConfigs = env.__OLOConfigs or {}
 			if save then
 				if not ensureRuntime() then error("Cannot load runtime. Check your connection.") end
-				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(), language = language,
+				local data = {schema = 1, userId = localPlayer.UserId, runtime = combat.ExportConfig(), language = language, theme = ui.Theme, motion = ui.Motion,
 					window = positionOf(panel), icon = positionOf(launcher), hud = positionOf(hud), features = localSettings}
 				local encoded = httpService:JSONEncode(data)
 				if type(writer) == "function" then writer(configPath, encoded) end
@@ -1847,7 +1616,9 @@ local function mount(playerGui, iconId)
 			local data = httpService:JSONDecode(encoded)
 			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
 				or not validPosition(data.window) or not validPosition(data.icon)
-				or (data.language ~= nil and data.language ~= "en" and data.language ~= "ja")
+				or (data.theme ~= nil and (type(data.theme) ~= "string" or not ui.Themes[data.theme]))
+			or (data.motion ~= nil and type(data.motion) ~= "boolean")
+			or (data.language ~= nil and data.language ~= "en" and data.language ~= "ja")
 				or (data.hud ~= nil and not validPosition(data.hud))
 				or (data.features ~= nil and not validLocalSettings(data.features)) then
 				error("Invalid configuration format or account mismatch.")
@@ -1858,8 +1629,8 @@ local function mount(playerGui, iconId)
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
-				bounty.Stop(); stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
-				localSettings.AutoBounty = bounty.Normalize(localSettings.AutoBounty)
+				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
+				localSettings.AutoBounty = nil -- Discard retired settings from older files.
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
 					localSettings.Utility.FastMode = nil
 				for _, key in ipairs({"AutoPvP", "NoCameraShake"}) do
@@ -1876,6 +1647,8 @@ local function mount(playerGui, iconId)
 			clampPosition(panel, data.window.x, data.window.y)
 			clampPosition(launcher, data.icon.x, data.icon.y)
 			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
+			ui.SetMotion(data.motion ~= false)
+			ui.SetTheme(data.theme or "Mint")
 			if data.language then language = data.language end
 			refreshLanguage()
 			refreshHUD()
@@ -1999,23 +1772,6 @@ local function mount(playerGui, iconId)
 			end)
 			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
 			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
-			local hunt = featureSection(page, "AutoBountySection", 5)
-			local huntButton = localOption(hunt, "Auto Bounty/Honor", "AutoBounty", "Enabled", 0)
-			local huntOptions = featureOptions(hunt, huntButton, 46, 660, "Auto Bounty/Honor")
-			localOption(huntOptions, "Speed (studs/s)", "AutoBounty", "Speed", 0)
-			localOption(huntOptions, "Macro Slot", "AutoBounty", "Slot", 46)
-			localOption(huntOptions, "Chase time (s)", "AutoBounty", "ChaseSeconds", 92)
-			localOption(huntOptions, "Server Hop", "AutoBounty", "Hop", 138)
-			localOption(huntOptions, "Minimum players", "AutoBounty", "MinPlayers", 184)
-			localOption(huntOptions, "Maximum players", "AutoBounty", "MaxPlayers", 230)
-			localOption(huntOptions, "Region", "AutoBounty", "Region", 276)
-			localOption(huntOptions, "Server stay (min)", "AutoBounty", "StayMinutes", 322)
-			localOption(huntOptions, "M1 during cooldown", "AutoBounty", "M1", 368)
-			localOption(huntOptions, "M1 weapon", "AutoBounty", "M1Category", 414)
-			label(huntOptions, "Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply.", 460, 100, 14, muted, false)
-			label(huntOptions, "Chase: 10-120s. Hop when no target or server stay expires (3-15 min from script start). Population is before joining, 1-12, excluding full/current servers. Region requires verified metadata; unknown regions never match. M1 only when all enabled skills show cooldown; unknown cooldowns never trigger M1.", 562, 64, 12, muted, false)
-			local huntStatus = label(huntOptions, "Ready", 628, 32, 14, muted, false)
-			table.insert(visualControls, function() huntStatus.Text = bounty.Status end)
 			local ez = featureSection(page, "AutoEZSection", 4)
 			local ezButton = localOption(ez, "Auto EZ", "AutoEZ", "Enabled", 0)
 			local ezOptions = featureOptions(ez, ezButton, 46, 132, "Auto EZ")
@@ -2094,15 +1850,15 @@ local function mount(playerGui, iconId)
 			local slots = {}
 			local function selectSlot(selected)
 				for index, item in ipairs(slots) do
-					item.page.Visible = index == selected
-					item.button.TextColor3 = index == selected and accent or muted
+					ui.Show(item.page, index == selected)
+					ui.Paint(item.button, "TextColor3", index == selected and accent or muted)
 				end
 				body.CanvasPosition = Vector2.zero
 			end
 			for index = 1, 3 do
 				local slotIndex = index
 				local tab = button(slotTabs, "Slot" .. index, "Slot " .. index, (index - 1) / 3, 0, 1 / 3, function() selectSlot(slotIndex) end)
-				local section = featureSection(slotPages, "MacroSlot" .. index, index)
+				local section = create("CanvasGroup", slotPages, {Name = "MacroSlot" .. index, BackgroundTransparency = 1, LayoutOrder = index})
 				slots[index] = {page = section, button = tab}
 				section.Size = UDim2.new(1, -6, 0, 1244)
 				label(section, "Slot " .. index, 0, 28, 18, white, true)
@@ -2162,11 +1918,12 @@ local function mount(playerGui, iconId)
 					table.insert(visualControls, function()
 						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
 						enabled.Text = step.Enabled and "ON" or "OFF"; mode.Text = step.Mode
+						ui.Paint(enabled, "TextColor3", step.Enabled and accent or muted)
 						keyButton.Text = step.Key
 						category.Text = "Weapon: " .. translate(step.Category or "Current")
 						for field, editor in pairs(editors) do
 							if not editor:IsFocused() then editor.Text = tostring(step[field]) end
-							editor.TextColor3 = field == "Duration" and step.Mode == "Tap" and muted or white
+							ui.Paint(editor, "TextColor3", field == "Duration" and step.Mode == "Tap" and muted or white)
 						end
 					end)
 				end
@@ -2177,7 +1934,7 @@ local function mount(playerGui, iconId)
 			end
 			selectSlot(1)
 		end},
-		{name = "Settings", title = "Settings", height = 520, build = function(page)
+		{name = "Settings", title = "Settings", height = 640, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
 			local languageButton = create("TextButton", page, {Name = "Language", Text = "Language: English",
 				Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 32),
@@ -2202,16 +1959,39 @@ local function mount(playerGui, iconId)
 				button.Activated:Connect(function()
 					local ok, message = configAction(spec[3])
 					status.Text = message .. "\nFile: " .. configPath
-					status.TextColor3 = ok and accent or Color3.fromHex("FF9D9D")
+					ui.Paint(status, "TextColor3", ok and accent or Color3.fromHex("FF9D9D"))
 				end)
 			end
+			label(page, "Theme", 492, 28, 20, white, true)
+			local themeButton = create("TextButton", page, {Name = "Theme", Text = ui.Theme,
+				Position = UDim2.fromOffset(0, 528), Size = UDim2.new(0.5, -6, 0, 38),
+				TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium,
+				BackgroundColor3 = background, BorderSizePixel = 0})
+			finish(themeButton, 6)
+			themeButton.Activated:Connect(function()
+				local index = table.find(ui.Names, ui.Theme) or 1
+				ui.SetTheme(ui.Names[index % #ui.Names + 1])
+			end)
+			local motionButton = create("TextButton", page, {Name = "Animations", Text = "",
+				Position = UDim2.new(0.5, 6, 0, 528), Size = UDim2.new(0.5, -6, 0, 38),
+				TextSize = 14, TextColor3 = accent, Font = Enum.Font.GothamMedium,
+				BackgroundColor3 = background, BorderSizePixel = 0})
+			finish(motionButton, 6)
+			motionButton.Activated:Connect(function()
+				ui.SetMotion(not ui.Motion)
+			end)
+			table.insert(visualControls, function()
+				themeButton.Text = translate(ui.Theme)
+				motionButton.Text = translate("Smooth animations") .. ": " .. (ui.Motion and "ON" or "OFF")
+				ui.Paint(motionButton, "TextColor3", ui.Motion and accent or muted)
+			end)
 			label(page, "Wallpaper", 232, 32, 20, white, true)
 			local wallpaperEnabled = create("TextButton", page, {Name = "WallpaperEnabled", Text = "Wallpaper: OFF", Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 38), TextSize = 16, TextColor3 = muted, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
 			finish(wallpaperEnabled, 6)
 			wallpaperEnabled.Activated:Connect(function()
 				localSettings.Wallpaper.Enabled = not localSettings.Wallpaper.Enabled
 				wallpaperEnabled.Text = "Wallpaper: " .. (localSettings.Wallpaper.Enabled and "ON" or "OFF")
-				wallpaperEnabled.TextColor3 = localSettings.Wallpaper.Enabled and accent or muted
+				ui.Paint(wallpaperEnabled, "TextColor3", localSettings.Wallpaper.Enabled and accent or muted)
 				wallpaper.Visible = localSettings.Wallpaper.Enabled and localSettings.Wallpaper.Image ~= ""
 			end)
 			label(page, "Image URL or Asset ID", 312, 24, 14, muted, false)
@@ -2232,7 +2012,7 @@ local function mount(playerGui, iconId)
 					wallpaper.ImageTransparency = 1 - localSettings.Wallpaper.Opacity
 					wallpaper.Visible = localSettings.Wallpaper.Enabled and id ~= ""
 					wallpaperStatus.Text = "Wallpaper applied."
-					wallpaperStatus.TextColor3 = accent
+					ui.Paint(wallpaperStatus, "TextColor3", accent)
 				else
 					wallpaperStatus.Text = "Invalid opacity (0-100)."
 					wallpaperStatus.TextColor3 = Color3.fromHex("FF9D9D")
@@ -2249,8 +2029,8 @@ local function mount(playerGui, iconId)
 	local function selectTab(index)
 		for i, tab in ipairs(tabs) do
 			local active = i == index
-			tab.page.Visible = active
-			tab.button.TextColor3 = active and accent or muted
+			ui.Show(tab.page, active)
+			ui.Paint(tab.button, "TextColor3", active and accent or muted)
 			tab.bar.Visible = active
 		end
 		body.CanvasPosition = Vector2.zero
@@ -2266,7 +2046,7 @@ local function mount(playerGui, iconId)
 			Name = "Underline", BackgroundColor3 = accent, BorderSizePixel = 0,
 			Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 2),
 		})
-		local page = create("Frame", body, {
+		local page = create("CanvasGroup", body, {
 			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, spec.height or 114),
 		})
 		spec.build(page)
@@ -2283,7 +2063,7 @@ local function mount(playerGui, iconId)
 	launcher.Activated:Connect(function()
 		if suppressLauncher then return end
 		panel.Visible = not panel.Visible
-		outline.Color = panel.Visible and accent or line
+		ui.Paint(outline, "Color", panel.Visible and accent or line)
 	end)
 	gui.Parent = playerGui
 	layout()
