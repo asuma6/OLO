@@ -31,7 +31,9 @@ local function mount(playerGui, iconId)
 		["Combat runtime not loaded."]="戦闘機能は未読込です。",
 		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
 		["Auto Follow"]="自動追尾",
-		["Follow the nearest living player. Stop 5 studs away. Fly takes priority. Speed: 1 to 300 studs/s."]="最も近い生存プレイヤーを追尾。5 studs手前で停止。飛行を優先。速度: 1〜300 studs/秒。",
+		["Choose a player below, or Auto (Nearest). Stop 5 studs away. Pass through obstacles only while moving to the target. Fly takes priority. Speed: 1 to 400 studs/s."]="下の一覧から対象を選択、または自動（最も近い人）。5 studs手前で停止。対象へ移動中のみ障害物をすり抜けます。飛行を優先。速度: 1〜400 studs/秒。",
+		["Follow Target"]="追尾対象", ["Auto (Nearest)"]="自動（最も近い人）",
+		["Selected player unavailable. Waiting."]="選択したプレイヤーは不在です。待機中。",
 		["Speed (studs/s)"]="速度（studs/秒）",
 		["WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s."]="WASD: カメラ方向へ移動。Space: 上昇。左Ctrl: 下降。速度: 1〜300 studs/秒。",
 		["Save / Load Configuration"]="設定の保存・読み込み", ["Save Config"]="設定を保存", ["Load Config"]="設定を読み込む",
@@ -484,7 +486,7 @@ local function mount(playerGui, iconId)
 	-- Local movement and HUD do not load or enable the combat runtime.
 	local players = game:GetService("Players")
 	local localSettings = {Fly = {Enabled = false, Speed = 60},
-		AutoFollow = {Enabled = false, Speed = 60},
+		AutoFollow = {Enabled = false, Speed = 60, TargetUserId = 0},
 		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true},
 		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
@@ -524,7 +526,8 @@ local function mount(playerGui, iconId)
 	local function followOffset(root)
 		local nearest, distance
 		for _, player in ipairs(players:GetPlayers()) do
-			if player ~= players.LocalPlayer then
+			if player ~= players.LocalPlayer and ((localSettings.AutoFollow.TargetUserId or 0) == 0
+				or player.UserId == localSettings.AutoFollow.TargetUserId) then
 				local character = player.Character
 				local target = character and character:FindFirstChild("HumanoidRootPart")
 				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -755,6 +758,73 @@ local function mount(playerGui, iconId)
 		end
 		return button
 	end
+	local function buildFollowTargets(options, y)
+		label(options, "Follow Target", y, 28, 14, white, true)
+		local targetList = create("ScrollingFrame", options, {
+			Name = "FollowTargetList", BackgroundTransparency = 1, BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, y + 30), Size = UDim2.new(1, 0, 0, 172),
+			CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 4,
+			ScrollBarImageColor3 = accent,
+		})
+		local rows = {}
+		local function addRow(userId, text, order)
+			local button = create("TextButton", targetList, {
+				Name = "Target_" .. tostring(userId), Font = Enum.Font.GothamMedium,
+				TextSize = 14, TextColor3 = white, TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd, BackgroundColor3 = background,
+				BorderSizePixel = 0, AutoButtonColor = true, Active = true, Selectable = true,
+				Size = UDim2.new(1, -8, 0, 36), Position = UDim2.fromOffset(0, order * 40),
+			})
+			-- Player names are raw text, never registered for translation.
+			button.Text = text
+			finish(button, 6)
+			button.Activated:Connect(function()
+				localSettings.AutoFollow.TargetUserId = userId
+				stopFlight()
+			end)
+			rows[userId] = button
+			return button
+		end
+		local automatic = addRow(0, "", 0)
+		local unavailable = label(options, "Selected player unavailable. Waiting.", y + 206, 48, 14, muted, false)
+		unavailable.Name = "FollowTargetUnavailable"
+		local function refreshTargets(leaving)
+			if not aim.alive then return end
+			local roster = players:GetPlayers()
+			table.sort(roster, function(a, b) return a.Name:lower() < b.Name:lower() end)
+			local selected = localSettings.AutoFollow.TargetUserId or 0
+			local present = {[0] = true}
+			automatic.Text = translate("Auto (Nearest)")
+			local order = 1
+			for _, player in ipairs(roster) do
+				if player ~= players.LocalPlayer and player ~= leaving then
+					local userId = player.UserId
+					present[userId] = true
+					local text = player.DisplayName .. " (@" .. player.Name .. ")"
+					local row = rows[userId] or addRow(userId, text, order)
+					row.Text = text
+					row.Position = UDim2.fromOffset(0, order * 40)
+					order += 1
+				end
+			end
+			for userId, row in pairs(rows) do
+				if not present[userId] then row:Destroy(); rows[userId] = nil
+				else
+					row.TextColor3 = userId == selected and accent or white
+					row.BackgroundColor3 = userId == selected and line or background
+				end
+			end
+			unavailable.Visible = not present[selected]
+		end
+		table.insert(aimConnections, players.PlayerAdded:Connect(function() refreshTargets() end))
+		table.insert(aimConnections, players.PlayerRemoving:Connect(function(leaving)
+			if localSettings.AutoFollow.TargetUserId == leaving.UserId then stopFlight() end
+			refreshTargets(leaving)
+		end))
+		table.insert(visualControls, function() refreshTargets() end)
+		refreshTargets()
+	end
 	local function featureSection(page, name, order)
 		return create("Frame", page, {Name = name, BackgroundTransparency = 1,
 			LayoutOrder = order, Size = UDim2.new(1, -6, 0, 0)})
@@ -784,6 +854,9 @@ local function mount(playerGui, iconId)
 			local follow = value.AutoFollow
 			if type(follow) ~= "table" or type(follow.Enabled) ~= "boolean" or type(follow.Speed) ~= "number"
 				or follow.Speed ~= follow.Speed or follow.Speed < 1 or follow.Speed > 400 then return false end
+			local target = follow.TargetUserId
+			if target ~= nil and (type(target) ~= "number" or target ~= target or target < 0
+				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
@@ -830,6 +903,7 @@ local function mount(playerGui, iconId)
 			if data.features then
 				stopFlight(); localSettings = data.features; flightError = nil
 				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
+				localSettings.AutoFollow.TargetUserId = localSettings.AutoFollow.TargetUserId or 0
 			end
 			panelMoved = true
 			clampPosition(panel, data.window.x, data.window.y)
@@ -934,10 +1008,12 @@ local function mount(playerGui, iconId)
 			end)
 			local follow = featureSection(page, "AutoFollowSection", 3)
 			local followButton = localOption(follow, "Auto Follow", "AutoFollow", "Enabled", 0)
-			local followOptions = featureOptions(follow, followButton, 46, 176, "Auto Follow")
+			local followOptions = featureOptions(follow, followButton, 46, 458, "Auto Follow")
 			localOption(followOptions, "Speed (studs/s)", "AutoFollow", "Speed", 0)
-			label(followOptions, "Follow the nearest living player. Stop 5 studs away. Fly takes priority. Speed: 1 to 300 studs/s.", 46, 92, 14, muted, false)
-			local followStatus = label(followOptions, "", 138, 32, 14, muted, false)
+			local description = label(followOptions, "Choose a player below, or Auto (Nearest). Stop 5 studs away. Pass through obstacles only while moving to the target. Fly takes priority. Speed: 1 to 400 studs/s.", 46, 116, 14, muted, false)
+			description.Name = "FollowDescription"
+			buildFollowTargets(followOptions, 202)
+			local followStatus = label(followOptions, "", 168, 32, 14, muted, false)
 			table.insert(visualControls, function()
 				followStatus.Text = flightError and ("Fly error: " .. flightError) or (localSettings.AutoFollow.Enabled and "Auto Follow: ON" or "Auto Follow: OFF")
 			end)

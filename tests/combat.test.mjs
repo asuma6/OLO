@@ -519,6 +519,12 @@ followButton.MouseButton2Click:Fire(); assert(followOptions.Visible)
 local followRow=followOptions:FindFirstChild('Speed')
 local followSpeed=followRow:FindFirstChild('Value')
 assert(followSpeed.Text=='60')
+local targetList=followOptions:FindFirstChild('FollowTargetList')
+assert(targetList and targetList.ClassName=='ScrollingFrame' and targetList.ScrollBarThickness==4)
+assert(targetList:FindFirstChild('Target_0').Text=='Auto (Nearest)')
+assert(not targetList:FindFirstChild('Target_12345'))
+local description=followOptions:FindFirstChild('FollowDescription')
+assert(string.find(description.Text,'1 to 400',1,true) and string.find(description.Text,'obstacles',1,true))
 followSpeed.Text='90'; followSpeed.FocusLost:Fire()
 followRow:FindFirstChild('Increase').Activated:Fire(); assert(followSpeed.Text=='100' and speed.Text=='120')
 followRow:FindFirstChild('Decrease').Activated:Fire(); assert(followSpeed.Text=='90')
@@ -533,12 +539,33 @@ followSpeed.Text='0'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='1'
 followSpeed.Text='90'; followSpeed.FocusLost:Fire()
 local farChar,farRoot=character(); farRoot.Position=vector(100,0,0)
 local nearChar,nearRoot,nearHum=character(); nearRoot.Position=vector(0,30,0)
-local farPlayer={Character=farChar}; local nearPlayer={Character=nearChar}
-roster={player,farPlayer,nearPlayer,{}}
+local farPlayer={Character=farChar,UserId=200,Name='Far',DisplayName='遠い人'}; local nearPlayer={Character=nearChar,UserId=300,Name='Near',DisplayName='近い人'}
+roster={player,farPlayer,nearPlayer,{UserId=400,Name='Unspawned',DisplayName='未出現'}}
 followButton.Activated:Fire(); render:Fire(1/60)
 local function followVelocity() return firstRoot:FindFirstChild('OLOFlyVelocity') end
 assert(followVelocity().VectorVelocity.Y==90 and followVelocity().VectorVelocity.X==0)
 assert(firstHum.PlatformStand and requests==0)
+-- The visible list selects by UserId, immediately changing pursuit and restoring collisions.
+local farRow=targetList:FindFirstChild('Target_200')
+assert(farRow.Text=='遠い人 (@Far)' and targetList:FindFirstChild('Target_400'))
+farRow.Activated:Fire(); assert(firstRoot.CanCollide)
+render:Fire(1/60); assert(followVelocity().VectorVelocity.X==90 and followVelocity().VectorVelocity.Y==0)
+assert(farRow.TextColor3=='00FFCC')
+-- Missing/dead selected players stop instead of silently chasing someone else.
+farChar:FindFirstChildOfClass('Humanoid').Health=0
+render:Fire(1/60); assert(not followVelocity() and firstRoot.CanCollide)
+farChar:FindFirstChildOfClass('Humanoid').Health=100
+render:Fire(1/60); assert(followVelocity().VectorVelocity.X==90)
+playerService.PlayerRemoving:Fire(farPlayer)
+assert(not targetList:FindFirstChild('Target_200') and not followVelocity() and firstRoot.CanCollide)
+roster={player,nearPlayer}; render:Fire(1/60)
+assert(not followVelocity() and followOptions:FindFirstChild('FollowTargetUnavailable').Visible)
+roster={player,farPlayer,nearPlayer}; playerService.PlayerAdded:Fire(farPlayer)
+render:Fire(1/60); assert(followVelocity().VectorVelocity.X==90)
+assert(not followOptions:FindFirstChild('FollowTargetUnavailable').Visible)
+targetList:FindFirstChild('Target_0').Activated:Fire(); render:Fire(1/60)
+assert(followVelocity().VectorVelocity.Y==90)
+assert(requests==0)
 assert(firstRoot.CanCollide==false)
 local accessory=Instance.new('Accessory'); accessory.Parent=player.Character
 local handle=Instance.new('MeshPart'); handle.Parent=accessory; handle.CanCollide=true
@@ -592,7 +619,7 @@ for _,key in ipairs({'FPS','Ping','PlayerList'}) do
  hudOptions:FindFirstChild(key).Activated:Fire(); assert(not hud:FindFirstChild(key).Visible)
  hudOptions:FindFirstChild(key).Activated:Fire(); assert(hud:FindFirstChild(key).Visible)
 end
-local visitor={Name='Visitor',DisplayName='Guest'}
+local visitor={UserId=500,Name='Visitor',DisplayName='Guest'}
 table.insert(roster,visitor); playerService.PlayerAdded:Fire(visitor)
 assert(string.find(hud:FindFirstChild('PlayerList'):FindFirstChild('Label').Text,'Guest (@Visitor)',1,true))
 roster={player}; playerService.PlayerRemoving:Fire(visitor)
@@ -679,6 +706,8 @@ assert(languageButton.Text=='言語: 日本語' and tabs:FindFirstChild('Home').
 assert(runtimeCaption.Text=='固定する対象' and runtimeValue.Text=='常時' and Config.Silent.Mode=='Always')
 assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
 assert(followOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
+assert(string.find(description.Text,'1〜400',1,true) and string.find(description.Text,'すり抜け',1,true))
+assert(targetList:FindFirstChild('Target_0').Text=='自動（最も近い人）')
 assert(followSection:FindFirstChild('OptionsHint').Text=='自動追尾を右クリックしてオプションを開閉します。')
 assert(visual:FindFirstChild('OptionsHint').Text=='プレイヤーESPを右クリックしてオプションを開閉します。')
 local lateCaption=Instance.new('TextLabel'); lateCaption.Text='Predict X'
@@ -763,13 +792,18 @@ encodedValues[tonumber(currentText)].features.Fly.Speed=120
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
 -- Auto Follow round-trips without changing Fly speed and validates atomically.
 Config.ESP.MaxDistance=3250
+roster={player,nearPlayer}; playerService.PlayerAdded:Fire(nearPlayer)
+targetList:FindFirstChild('Target_300').Activated:Fire()
 followButton.Activated:Fire(); saveConfig.Activated:Fire()
 local followText=shared.__OLOConfigs['OLO-config-12345.json']
 local followSaved=encodedValues[tonumber(followText)]
 assert(followSaved.features.AutoFollow.Enabled and followSaved.features.AutoFollow.Speed==90)
+assert(followSaved.features.AutoFollow.TargetUserId==300)
+targetList:FindFirstChild('Target_0').Activated:Fire()
 followButton.Activated:Fire(); followSpeed.Text='30'; followSpeed.FocusLost:Fire()
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='90' and speed.Text=='120')
+assert(targetList:FindFirstChild('Target_300').TextColor3=='00FFCC')
 followSaved.features.AutoFollow.Speed=400; loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='400' and speed.Text=='120')
 saveConfig.Activated:Fire()
@@ -779,7 +813,17 @@ for _,bad in ipairs({0,401,0/0,math.huge,'60'}) do
  followSaved.features.AutoFollow.Speed=bad; Config.ESP.MaxDistance=500
  loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 end
-followSaved.features.AutoFollow.Speed=90; followSaved.features.AutoFollow.Enabled='true'
+followSaved.features.AutoFollow.Speed=90
+for _,bad in ipairs({-1,1.5,0/0,math.huge,'300',true}) do
+ followSaved.features.AutoFollow.TargetUserId=bad; Config.ESP.MaxDistance=500
+ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+end
+-- Older AutoFollow configurations without a target retain nearest-player behavior.
+followSaved.features.AutoFollow.TargetUserId=nil
+loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(targetList:FindFirstChild('Target_0').TextColor3=='00FFCC')
+Config.ESP.MaxDistance=500
+followSaved.features.AutoFollow.Enabled='true'
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 followSaved.features.AutoFollow=nil
 loadConfig.Activated:Fire(); render:Fire(1/60)
