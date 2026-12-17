@@ -55,6 +55,12 @@ local function mount(playerGui, iconId)
 		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
 		["Auto Bounty/Honor"]="懸賞金・名誉を自動獲得", ["Macro Slot"]="使用するマクロスロット",
 		["No enabled macro steps"]="有効なマクロ枠がありません",
+		["Chase time (s)"]="追尾時間（秒）", ["Server Hop"]="サーバーホップ", ["Minimum players"]="人数の下限", ["Maximum players"]="人数の上限",
+		Region="リージョン", Any="指定なし", Japan="日本", Singapore="シンガポール", ["United States"]="米国", Germany="ドイツ", Netherlands="オランダ", ["United Kingdom"]="英国", Australia="オーストラリア",
+		["Server stay (min)"]="サーバー滞在時間（分）", ["M1 during cooldown"]="クールタイム中に通常攻撃", ["M1 weapon"]="通常攻撃の武器",
+		["Searching servers..."]="移動先サーバーを検索中…", ["Teleporting..."]="サーバー移動中…", ["No matching server"]="条件に合うサーバーがありません",
+		["No matching server with verified region"]="指定リージョンを確認できるサーバーがありません", ["Server hop timed out"]="サーバー移動がタイムアウトしました",
+		["Chase: 10-120s. Hop when no target or server stay expires (3-15 min from script start). Population is before joining, 1-12, excluding full/current servers. Region requires verified metadata; unknown regions never match. M1 only when all enabled skills show cooldown; unknown cooldowns never trigger M1."]="追尾10〜120秒。対象不在か滞在期限でホップ（起動から3〜15分）。人数は参加前の1〜12人、満員・現在のサーバーは除外。リージョン不明のサーバーは指定時に除外。全有効技のクールタイムを確認できる時だけ通常攻撃します。",
 		["Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply."]="対象の敵を追尾し、近距離で指定マクロを繰り返します。味方・安全地帯を除外。飛行・自動追尾を優先します。PvPは別途有効化してください。報酬・クールダウンはゲーム側の条件に従います。",
 		["Auto Follow"]="自動追尾",
 		["Choose a player below, or Auto (Nearest). Stop 5 studs away. Pass through obstacles only while moving to the target. Fly takes priority. Speed: 1 to 400 studs/s."]="下の一覧から対象を選択、または自動（最も近い人）。5 studs手前で停止。対象へ移動中のみ障害物をすり抜けます。飛行を優先。速度: 1〜400 studs/秒。",
@@ -679,6 +685,7 @@ local function mount(playerGui, iconId)
 		if running.Next > #running.Steps then macro.Running = nil; macro.Status = "Ready"; return end
 		local step = running.Steps[running.Next]
 		if busy or step.At > running.Time then return end
+		if running.CanCast and not running.CanCast(step) then running.Next += 1; return end
 		if not macro.Equip(step.Category) then macro.Stop(); return end
 		local previousTracks = {}
 		for _, track in ipairs(macro.Tracks(humanoid)) do previousTracks[track] = true end
@@ -1108,11 +1115,32 @@ local function mount(playerGui, iconId)
 
 	-- Auto Bounty controller: shared targeting, movement and configured macro skills.
 	local bounty = {Alive = true, Clock = 0, LastLoad = -10, Status = "Ready", Skipped = {}, Completed = {}}
-	localSettings.AutoBounty = {Enabled = false, Speed = 200, Slot = 1}
+	bounty.Fields = {Speed = {1, 400, 10}, Slot = {1, 3, 1}, ChaseSeconds = {10, 120, 5},
+		MinPlayers = {1, 12, 1}, MaxPlayers = {1, 12, 1}, StayMinutes = {3, 15, 1}}
+	bounty.Regions = {"Any", "Japan", "Singapore", "United States", "Germany", "Netherlands", "United Kingdom", "Australia"}
+	function bounty.Defaults()
+		return {Enabled = false, Speed = 200, Slot = 1, ChaseSeconds = 90, Hop = false,
+			MinPlayers = 1, MaxPlayers = 12, Region = "Any", StayMinutes = 10, M1 = true, M1Category = "Melee"}
+	end
+	function bounty.Normalize(state)
+		state = state or {}
+		for key, value in pairs(bounty.Defaults()) do if state[key] == nil then state[key] = value end end
+		return state
+	end
+	localSettings.AutoBounty = bounty.Defaults()
 	function bounty.Valid(state)
-		return type(state) == "table" and type(state.Enabled) == "boolean"
-			and type(state.Speed) == "number" and state.Speed == state.Speed and state.Speed >= 1 and state.Speed <= 400
-			and type(state.Slot) == "number" and state.Slot >= 1 and state.Slot <= 3 and state.Slot % 1 == 0
+		if type(state) ~= "table" or type(state.Enabled) ~= "boolean" then return false end
+		for key, range in pairs(bounty.Fields) do
+			local value = state[key]
+			if value ~= nil or key == "Speed" or key == "Slot" then
+				if type(value) ~= "number" or value ~= value or value < range[1] or value > range[2]
+					or (key ~= "Speed" and value % 1 ~= 0) then return false end
+			end
+		end
+		for _, key in ipairs({"Hop", "M1"}) do if state[key] ~= nil and type(state[key]) ~= "boolean" then return false end end
+		return (state.MinPlayers or 1) <= (state.MaxPlayers or 12)
+			and (state.Region == nil or table.find(bounty.Regions, state.Region) ~= nil)
+			and (state.M1Category == nil or table.find(macro.Categories, state.M1Category) ~= nil)
 	end
 	function bounty.Release()
 		if bounty.Run and macro.Running == bounty.Run then macro.Stop() end
@@ -1120,7 +1148,8 @@ local function mount(playerGui, iconId)
 		if bounty.Runtime then pcall(bounty.Runtime.EndHunt); bounty.Runtime = nil end
 	end
 	function bounty.Stop()
-		bounty.Release(); bounty.Skipped = {}; bounty.Completed = {}; bounty.Status = "Stopped"
+		bounty.Release(); bounty.Epoch = (bounty.Epoch or 0) + 1; bounty.HopPending = nil; bounty.IdleSince = nil
+		bounty.Skipped = {}; bounty.Completed = {}; bounty.Status = "Stopped"
 	end
 	-- Reference: giaphuocklg/auto-bounty, Bounty-Auto.lua (CheckSafeZone / checked / close-range pursuit).
 	-- Read its approach only; never load or execute third-party scripts.
@@ -1133,11 +1162,144 @@ local function mount(playerGui, iconId)
 		end
 		return false
 	end
+	-- Cooldowns are read from the game's skill UI, never guessed from a fixed timer.
+	function bounty.Cooling(step)
+		local category = step.Category or "Current"
+		local model = players.LocalPlayer.Character
+		local backpack = players.LocalPlayer:FindFirstChildOfClass("Backpack")
+		local tool
+		for _, container in ipairs({model, backpack}) do
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") then
+					local kind = tostring(item:GetAttribute("WeaponType") or item.ToolTip or "")
+					if kind == "Blox Fruit" or kind == "Demon Fruit" then kind = "Fruit" end
+					if kind == category or category == "Current" and container == model then tool = item; break end
+				end
+			end
+			if tool then break end
+		end
+		if not tool then return nil end
+		local main = playerGui and playerGui:FindFirstChild("Main")
+		local skills = main and main:FindFirstChild("Skills")
+		local panel = skills and skills:FindFirstChild(tool.Name)
+		local key = panel and panel:FindFirstChild(step.Key)
+		local bar = key and key:FindFirstChild("Cooldown")
+		if not bar or not bar:IsA("GuiObject") then return nil end
+		return bar.Visible and (bar.Size.X.Scale > 0 or bar.Size.X.Offset > 0)
+	end
+	function bounty.AllCooling(steps)
+		local found = false
+		for _, step in ipairs(steps) do
+			if step.Enabled ~= false then
+				found = true
+				if bounty.Cooling(step) ~= true then return false end
+			end
+		end
+		return found
+	end
+	function bounty.Punch(character, humanoid)
+		local state = localSettings.AutoBounty
+		if not state.M1 or next(macro.Held) or macro.SkillBusy(character, humanoid)
+			or bounty.Clock - (bounty.LastPunch or -1) < 0.25 then return end
+		if bounty.Run and bounty.Run.Active then return end
+		bounty.LastPunch = bounty.Clock
+		if not macro.Equip(state.M1Category or "Melee") then bounty.Status = macro.Status; return end
+		local tool = character:FindFirstChildOfClass("Tool")
+		if tool then
+			-- Match ordinary game M1 input, without moving the system cursor.
+			local input = game:GetService("VirtualInputManager")
+			local ok, reason = pcall(function() input:SendMouseButtonEvent(0, 0, 0, true, game, 1) end)
+			local released = pcall(function() input:SendMouseButtonEvent(0, 0, 0, false, game, 1) end)
+			if not ok or not released then bounty.Status = "M1: " .. tostring(reason or "Input unavailable") end
+		end
+	end
+	function bounty.ServerMatches(server, state)
+		local count, capacity = tonumber(server.playing or server.Count), tonumber(server.maxPlayers or server.MaxPlayers) or 12
+		local id = server.id or server.Id
+		if type(id) ~= "string" or id == game.JobId or bounty.Visited and bounty.Visited[id]
+			or id == "" or not count or count ~= count or capacity ~= capacity or count % 1 ~= 0 or count < state.MinPlayers or count > state.MaxPlayers or count >= capacity then return false end
+		if state.Region ~= "Any" then
+			local region = server.Region or server.region
+			if type(region) ~= "string" or not region:lower():find(state.Region:lower(), 1, true) then return false end
+		end
+		return true
+	end
+	function bounty.Hop()
+		local state = localSettings.AutoBounty
+		if not state.Hop or bounty.HopPending or bounty.Clock - (bounty.LastHop or -30) < 15 then return end
+		bounty.Release(); bounty.LastHop = bounty.Clock
+		local token = {}; bounty.HopPending = token; bounty.HopStarted = bounty.Clock
+		local epoch, character = bounty.Epoch, players.LocalPlayer.Character
+		local settings = table.clone(state)
+		local function valid()
+			local current = localSettings.AutoBounty
+			if bounty.HopPending ~= token or bounty.Epoch ~= epoch or not bounty.Alive or not aim.alive
+				or not current.Enabled or not current.Hop or not focused or inputService:GetFocusedTextBox()
+				or macro.Binding or macro.Running or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled
+				or players.LocalPlayer.Character ~= character then return false end
+			local hum = character and character:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then return false end
+			for _, key in ipairs({"MinPlayers", "MaxPlayers", "Region", "StayMinutes"}) do
+				if current[key] ~= settings[key] then return false end
+			end
+			return true
+		end
+		bounty.Status = "Searching servers..."
+		task.spawn(function()
+			local ok, reason = pcall(function()
+				if not valid() then return end
+				local selected
+				local storage = game:GetService("ReplicatedStorage")
+				local browser = storage:FindFirstChild("__ServerBrowser")
+				-- Game browser can expose Region; public Roblox listings do not.
+				if browser and browser:IsA("RemoteFunction") then
+					for page = 1, 10 do
+						if not valid() then return end
+						local success, list = pcall(function() return browser:InvokeServer(page) end)
+						if not success or type(list) ~= "table" or not next(list) then break end
+						for id, entry in pairs(list) do
+							if type(entry) == "table" then
+								local row = table.clone(entry); row.id = row.id or row.Id or (type(id) == "string" and id)
+								if bounty.ServerMatches(row, settings) then selected = row.id; break end
+							end
+						end
+						if selected then break end
+					end
+				end
+				if not selected and settings.Region == "Any" then
+					local http = game:GetService("HttpService")
+					local cursor
+					for page = 1, 10 do
+						if not valid() then return end
+						local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100"
+						if cursor then url ..= "&cursor=" .. http:UrlEncode(cursor) end
+						local data = http:JSONDecode(game:HttpGet(url))
+						for _, row in ipairs(data.data or {}) do
+							if bounty.ServerMatches(row, settings) then selected = row.id; break end
+						end
+						if selected or not data.nextPageCursor or data.nextPageCursor == cursor then break end
+						cursor = data.nextPageCursor
+					end
+				end
+				if not valid() then return end
+				if not selected then
+					bounty.Status = settings.Region == "Any" and "No matching server" or "No matching server with verified region"
+					return
+				end
+				bounty.Visited = bounty.Visited or {}; bounty.Visited[selected] = true
+				game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, selected, players.LocalPlayer)
+				bounty.Status = "Teleporting..."
+			end)
+			if bounty.HopPending ~= token then return end
+			if not ok then bounty.Status = "Server hop: " .. tostring(reason) end
+			if not ok or bounty.Status ~= "Teleporting..." then bounty.HopPending = nil end
+		end)
+	end
 	function bounty.Update(dt)
 		bounty.Clock += dt
-		local state = localSettings.AutoBounty
+		local state = bounty.Normalize(localSettings.AutoBounty)
 		if not bounty.Alive or not aim.alive or not state.Enabled then
-			if bounty.Runtime or bounty.Run then bounty.Stop() end
+			if bounty.Runtime or bounty.Run or bounty.HopPending then bounty.Stop() end
 			return
 		end
 		local character = players.LocalPlayer.Character
@@ -1172,6 +1334,12 @@ local function mount(playerGui, iconId)
 				state.Enabled = false; bounty.Release(); bounty.Status = macro.Status; return
 			end
 		end
+		if bounty.HopPending then
+			if not state.Hop or bounty.Clock - bounty.HopStarted >= 20 then
+				bounty.HopPending = nil; bounty.Status = "Server hop timed out"
+			else return end
+		end
+		if state.Hop and bounty.Clock >= state.StayMinutes * 60 then bounty.Hop(); return end
 		local target, targetRoot = bounty.Target, bounty.Root
 		local previousHumanoid = bounty.Character and bounty.Character:FindFirstChildOfClass("Humanoid")
 		if target and previousHumanoid and previousHumanoid.Health <= 0 then bounty.Completed[target] = true end
@@ -1191,7 +1359,13 @@ local function mount(playerGui, iconId)
 					if not distance or length < distance then target, targetRoot, distance = player, part, length end
 				end
 			end
-			if not target then bounty.Status = "No eligible target"; return end
+			if not target then
+				bounty.IdleSince = bounty.IdleSince or bounty.Clock
+				if not state.Hop then bounty.Status = "No eligible target"
+				elseif bounty.Clock - bounty.IdleSince >= 2 then bounty.Hop() end
+				return
+			end
+			bounty.IdleSince = nil
 			bounty.Target = target; bounty.Root = targetRoot; bounty.Character = target.Character
 			bounty.Runtime = combat
 			if not combat.BeginHunt(target) then bounty.Release(); return end
@@ -1207,7 +1381,7 @@ local function mount(playerGui, iconId)
 		bounty.LastHealth = health
 		if distance < bounty.BestDistance - 1 then bounty.BestDistance = distance end
 		-- Skip an unreachable or invulnerable character instead of looping forever.
-		if bounty.Clock - bounty.Started > 90 or bounty.Clock - bounty.LastProgress > 30 then
+		if bounty.Clock >= bounty.Started + state.ChaseSeconds then
 			bounty.Skipped[target.Character] = true; bounty.Release(); bounty.Status = "No eligible target"; return
 		end
 		bounty.Status = "Target: " .. target.DisplayName
@@ -1216,11 +1390,15 @@ local function mount(playerGui, iconId)
 			if bounty.Run and distance > 40 then macro.Stop(); bounty.Run = nil end
 			return
 		end
+		if bounty.AllCooling(localSettings.Macro[state.Slot].Steps) then
+			bounty.Punch(character, humanoid); return
+		end
 		if not macro.Running then
 			local enabled = false
 			for _, step in ipairs(localSettings.Macro[state.Slot].Steps) do if step.Enabled then enabled = true; break end end
 			if not enabled then state.Enabled = false; bounty.Release(); bounty.Status = "No enabled macro steps"; return end
 			macro.Start(state.Slot); bounty.Run = macro.Running
+			if bounty.Run then bounty.Run.CanCast = function(step) return bounty.Cooling(step) ~= true end end
 			if not bounty.Run then state.Enabled = false; bounty.Release(); bounty.Status = macro.Status end
 		end
 	end
@@ -1234,6 +1412,16 @@ local function mount(playerGui, iconId)
 	end))
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(bounty.Release))
 	gui.Destroying:Connect(function() bounty.Alive = false; bounty.Stop() end)
+	pcall(function()
+		local teleport = game:GetService("TeleportService")
+		if teleport.TeleportInitFailed then
+			table.insert(aimConnections, teleport.TeleportInitFailed:Connect(function(player, _, message)
+				if player == players.LocalPlayer and bounty.HopPending then
+					bounty.HopPending = nil; bounty.Status = "Server hop: " .. tostring(message)
+				end
+			end))
+		end
+	end)
 	-- End Auto Bounty controller.
 
 	local flight, flightError
@@ -1450,8 +1638,9 @@ local function mount(playerGui, iconId)
 	layoutHUD()
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
-		local numeric = key == "Speed" or group == "AutoBounty" and key == "Slot" or group == "Crosshair" and extras.Fields[key] ~= nil
-		local range = group == "AutoBounty" and (key == "Slot" and {1, 3, 1} or key == "Speed" and {1, 400, 10}) or group == "Crosshair" and extras.Fields[key]
+		local numeric = key == "Speed" or group == "AutoBounty" and bounty.Fields[key] ~= nil or group == "Crosshair" and extras.Fields[key] ~= nil
+		local range = group == "AutoBounty" and bounty.Fields[key] or group == "Crosshair" and extras.Fields[key]
+		local choices = group == "AutoBounty" and (key == "Region" and bounty.Regions or key == "M1Category" and macro.Categories)
 		local minValue = range and range[1] or 1
 		local increment = range and range[3] or 10
 		local maxSpeed = range and range[2] or ((group == "AutoFollow" or group == "Utility") and 400 or 300)
@@ -1484,6 +1673,8 @@ local function mount(playerGui, iconId)
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
 					localSettings[group][key] = math.clamp(math.floor(number + 0.5), minValue, maxSpeed)
+					if group == "AutoBounty" and key == "MinPlayers" then localSettings.AutoBounty.MaxPlayers = math.max(localSettings.AutoBounty.MaxPlayers, localSettings.AutoBounty.MinPlayers) end
+					if group == "AutoBounty" and key == "MaxPlayers" then localSettings.AutoBounty.MinPlayers = math.min(localSettings.AutoBounty.MinPlayers, localSettings.AutoBounty.MaxPlayers) end
 				end
 				editing = false
 				-- Commit even if IsFocused still reports true during the FocusLost callback.
@@ -1496,12 +1687,17 @@ local function mount(playerGui, iconId)
 					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
 				step.Activated:Connect(function()
 					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, minValue, maxSpeed)
+					if group == "AutoBounty" and key == "MinPlayers" then localSettings.AutoBounty.MaxPlayers = math.max(localSettings.AutoBounty.MaxPlayers, localSettings.AutoBounty.MinPlayers) end
+					if group == "AutoBounty" and key == "MaxPlayers" then localSettings.AutoBounty.MinPlayers = math.min(localSettings.AutoBounty.MinPlayers, localSettings.AutoBounty.MaxPlayers) end
 					value.Text = tostring(localSettings[group][key])
 				end)
 			end
 		else
 			button.Activated:Connect(function()
-				localSettings[group][key] = not localSettings[group][key]
+				if choices then
+					local index = table.find(choices, localSettings[group][key]) or 0
+					localSettings[group][key] = choices[index % #choices + 1]
+				else localSettings[group][key] = not localSettings[group][key] end
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
 				if group == "AutoFollow" then flightError = nil; stopFlight() end
 				if group == "Utility" then utility.Reset() end
@@ -1663,7 +1859,7 @@ local function mount(playerGui, iconId)
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
 				bounty.Stop(); stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
-				localSettings.AutoBounty = localSettings.AutoBounty or {Enabled = false, Speed = 200, Slot = 1}
+				localSettings.AutoBounty = bounty.Normalize(localSettings.AutoBounty)
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
 					localSettings.Utility.FastMode = nil
 				for _, key in ipairs({"AutoPvP", "NoCameraShake"}) do
@@ -1805,11 +2001,20 @@ local function mount(playerGui, iconId)
 			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
 			local hunt = featureSection(page, "AutoBountySection", 5)
 			local huntButton = localOption(hunt, "Auto Bounty/Honor", "AutoBounty", "Enabled", 0)
-			local huntOptions = featureOptions(hunt, huntButton, 46, 260, "Auto Bounty/Honor")
+			local huntOptions = featureOptions(hunt, huntButton, 46, 660, "Auto Bounty/Honor")
 			localOption(huntOptions, "Speed (studs/s)", "AutoBounty", "Speed", 0)
 			localOption(huntOptions, "Macro Slot", "AutoBounty", "Slot", 46)
-			label(huntOptions, "Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply.", 92, 122, 14, muted, false)
-			local huntStatus = label(huntOptions, "Ready", 218, 40, 14, muted, false)
+			localOption(huntOptions, "Chase time (s)", "AutoBounty", "ChaseSeconds", 92)
+			localOption(huntOptions, "Server Hop", "AutoBounty", "Hop", 138)
+			localOption(huntOptions, "Minimum players", "AutoBounty", "MinPlayers", 184)
+			localOption(huntOptions, "Maximum players", "AutoBounty", "MaxPlayers", 230)
+			localOption(huntOptions, "Region", "AutoBounty", "Region", 276)
+			localOption(huntOptions, "Server stay (min)", "AutoBounty", "StayMinutes", 322)
+			localOption(huntOptions, "M1 during cooldown", "AutoBounty", "M1", 368)
+			localOption(huntOptions, "M1 weapon", "AutoBounty", "M1Category", 414)
+			label(huntOptions, "Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply.", 460, 100, 14, muted, false)
+			label(huntOptions, "Chase: 10-120s. Hop when no target or server stay expires (3-15 min from script start). Population is before joining, 1-12, excluding full/current servers. Region requires verified metadata; unknown regions never match. M1 only when all enabled skills show cooldown; unknown cooldowns never trigger M1.", 562, 64, 12, muted, false)
+			local huntStatus = label(huntOptions, "Ready", 628, 32, 14, muted, false)
 			table.insert(visualControls, function() huntStatus.Text = bounty.Status end)
 			local ez = featureSection(page, "AutoEZSection", 4)
 			local ezButton = localOption(ez, "Auto EZ", "AutoEZ", "Enabled", 0)
