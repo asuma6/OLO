@@ -34,6 +34,24 @@ local aimConnections={}
 local runService={RenderStepped=signal()}
 local humanoid={Health=100}
 local players={LocalPlayer={CharacterRemoving=signal(),Character={FindFirstChildOfClass=function() return humanoid end}}}
+local backpackTools, equippedTools={},{}
+local backpack={GetChildren=function() return backpackTools end}
+local character=players.LocalPlayer.Character
+character.GetChildren=function() return equippedTools end
+players.LocalPlayer.FindFirstChildOfClass=function(_,class) if class=='Backpack' then return backpack end end
+local equipDenied=false
+humanoid.EquipTool=function(_,tool)
+ if equipDenied then error('equip denied') end
+ for _,old in ipairs(equippedTools) do old.Parent=backpack; table.insert(backpackTools,old) end
+ equippedTools={tool}; tool.Parent=character
+ for i=#backpackTools,1,-1 do if backpackTools[i]==tool then table.remove(backpackTools,i) end end
+end
+local function weapon(kind,attribute)
+ local tool={ToolTip=kind,Parent=backpack}
+ tool.IsA=function(_,class) return class=='Tool' end
+ tool.GetAttribute=function() return attribute end
+ table.insert(backpackTools,tool); return tool
+end
 local localSettings={}
 local events={}
 local failInput=false
@@ -51,6 +69,61 @@ assert(#localSettings.Macro==3 and macro.Valid(localSettings.Macro))
 localSettings.Macro[1].Steps[1].At=7
 assert(localSettings.Macro[2].Steps[1].At==0)
 assert(localSettings.Macro[3].Steps[5].Key=='F')
+return true
+`);
+});
+
+test("Macro: weapon categories equip before timed Tap and Hold across all slots", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,kind in ipairs({'Melee','Fruit','Sword','Gun'}) do
+ local tool=weapon(kind=='Fruit' and 'Blox Fruit' or kind)
+ for slot=1,3 do
+  for _,step in ipairs(localSettings.Macro[slot].Steps) do step.Enabled=false end
+  local step=localSettings.Macro[slot].Steps[1]
+  step.Enabled=true; step.Category=kind; step.At=0.2; step.Mode=slot==2 and 'Hold' or 'Tap'; step.Duration=0.5
+  macro.Start(slot); macro.Update(0.19); local count=#events
+  macro.Update(0.01); assert(tool.Parent==character and #events==count+1 and events[#events].Down)
+  macro.Update(slot==2 and 0.51 or 0.04); assert(not macro.Running and not next(macro.Held))
+ end
+end
+return true
+`);
+});
+
+test("Macro: missing or failed equipment stops without sending skill input", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+local step=localSettings.Macro[1].Steps[1]; step.Category='Sword'
+macro.Start(1); macro.Update(0); assert(not macro.Running and #events==0 and macro.Status=='Selected weapon unavailable')
+weapon('Sword'); equipDenied=true
+macro.Start(1); macro.Update(0); assert(not macro.Running and #events==0 and macro.Status=='Cannot equip weapon')
+return true
+`);
+});
+
+test("Macro: cross-weapon Hold overlaps stop and release, sequential switches succeed", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+weapon('Melee'); weapon('Sword')
+for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Category='Melee'; z.Mode='Hold'; z.Duration=1
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.Category='Sword'; x.At=0.2
+macro.Start(1); macro.Update(0); macro.Update(0.2)
+assert(not macro.Running and not next(macro.Held) and #events==2 and not events[2].Down)
+assert(macro.Status=='Weapon switch blocked while holding')
+x.At=1
+macro.Start(1); macro.Update(0); macro.Update(1)
+assert(events[#events-1].Key=='Z' and not events[#events-1].Down)
+assert(events[#events].Key=='X' and events[#events].Down)
+macro.Update(0.04); assert(not macro.Running)
+return true
+`);
+});
+
+test("Macro: category validation accepts legacy settings and Fruit metadata aliases", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+local slots=macro.Defaults(); slots[1].Steps[1].Category=nil; assert(macro.Valid(slots))
+slots[1].Steps[1].Category='Invalid'; assert(not macro.Valid(slots))
+slots[1].Steps[1].Category={}; assert(not macro.Valid(slots))
+local tool=weapon('Other','Demon Fruit'); assert(macro.Equip('Fruit') and tool.Parent==character)
 return true
 `);
 });
@@ -852,6 +925,13 @@ local beforeMacroCharacter=player.Character
 player.Character=character()
 for _,key in ipairs({'X','C','V','F'}) do ms1:FindFirstChild(key):FindFirstChild('Enabled').Activated:Fire() end
 local mz=ms1:FindFirstChild('Z')
+render:Fire(0)
+assert(mz:FindFirstChild('Category').Text=='Weapon: Current')
+for _,kind in ipairs({'Melee','Fruit','Sword','Gun','Current'}) do
+ mz:FindFirstChild('Category').Activated:Fire(); render:Fire(0)
+ assert(mz:FindFirstChild('Category').Text=='Weapon: '..kind)
+end
+assert(ms2:FindFirstChild('Z'):FindFirstChild('Category').Text=='Weapon: Current')
 mz:FindFirstChild('Mode').Activated:Fire()
 mz:FindFirstChild('Duration').Text='0.4'; mz:FindFirstChild('Duration').FocusLost:Fire()
 mz:FindFirstChild('At').Text='0.2'; mz:FindFirstChild('At').FocusLost:Fire()
@@ -901,6 +981,13 @@ assert(panel.Position.X.Offset==100 and panel.Position.Y.Offset==120, configStat
 local macroSaved=encodedValues[tonumber(stored['OLO-config-12345.json'])]
 assert(macroSaved.features.Macro[1].Bind=='K' and macroSaved.features.Macro[1].Steps[1].Mode=='Hold')
 assert(macroSaved.features.Macro[1].Steps[1].At==0.2 and macroSaved.features.Macro[1].Steps[1].Duration==0.4)
+assert(macroSaved.features.Macro[1].Steps[1].Category=='Current')
+macroSaved.features.Macro[1].Steps[1].Category='Fruit'
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(mz:FindFirstChild('Category').Text=='Weapon: Fruit')
+macroSaved.features.Macro[1].Steps[1].Category=nil
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(mz:FindFirstChild('Category').Text=='Weapon: Current')
 macroSaved.features.Macro[1].Steps[1].At=-1
 Config.ESP.MaxDistance=777; loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==777)
 macroSaved.features.Macro[1].Steps[1].At=0.2

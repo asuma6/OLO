@@ -20,6 +20,11 @@ local function mount(playerGui, iconId)
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
 		["Clear bind"]="割り当て解除", ["Run / Stop"]="開始 / 停止", ["Start (s)"]="開始（秒）", ["Hold (s)"]="保持（秒）",
 		Tap="短押し", Running="実行中", ["Input unavailable"]="入力APIが利用できません",
+		Current="現在の装備", Melee="格闘", Fruit="果実", Sword="剣", Gun="銃",
+		["Selected weapon unavailable"]="指定した武器を所持していません",
+		["Cannot equip weapon"]="武器を装備できません",
+		["Weapon switch blocked while holding"]="キー保持中は武器を切り替えられません",
+		["Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Schedule different weapons after Hold ends."]="キーごとに武器種を選べます。現在の装備は切替なし。未所持なら停止します。別の武器の技はHold終了後に設定してください。",
 		["Press a key (Esc cancels)"]="キーを押す（Escで取消）",
 		["Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop."]="カーソルを動かさずRoblox内に入力します。照準補正は別途ONにしてください。Fは既存の照準動作のままです。開始はマクロ開始からの秒数、保持は秒数です。Tapは0.03秒で解放。同じ開始キーで停止します。",
 		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
@@ -124,7 +129,7 @@ local function mount(playerGui, iconId)
 		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
 			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
 			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Auto Follow"]="自動追尾",
-			Bind="開始キー", File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
+			Weapon="武器", Bind="開始キー", File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
 		if key and fields[key] then
 			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
 			return fields[key] .. ": " .. (raw and value or translate(value))
@@ -496,13 +501,13 @@ local function mount(playerGui, iconId)
 		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
 	-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.
-	local macro = {Keys = {"Z", "X", "C", "V", "F"}, Running = nil, Held = {}, Binding = nil, Status = "Ready"}
+	local macro = {Categories = {"Current", "Melee", "Fruit", "Sword", "Gun"}, Keys = {"Z", "X", "C", "V", "F"}, Running = nil, Held = {}, Binding = nil, Status = "Ready"}
 	function macro.Defaults()
 		local slots = {}
 		for index = 1, 3 do
 			local slot = {Bind = "", Steps = {}}
 			for order, key in ipairs(macro.Keys) do
-				slot.Steps[order] = {Key = key, Enabled = true, At = (order - 1) * 0.5, Mode = "Tap", Duration = 0.5}
+				slot.Steps[order] = {Key = key, Category = "Current", Enabled = true, At = (order - 1) * 0.5, Mode = "Tap", Duration = 0.5}
 			end
 			slots[index] = slot
 		end
@@ -520,7 +525,8 @@ local function mount(playerGui, iconId)
 			end
 			for index, step in ipairs(slot.Steps) do
 				if type(step) ~= "table" or step.Key ~= macro.Keys[index] or type(step.Enabled) ~= "boolean"
-					or (step.Mode ~= "Tap" and step.Mode ~= "Hold") then return false end
+					or (step.Mode ~= "Tap" and step.Mode ~= "Hold")
+					or (step.Category ~= nil and not table.find(macro.Categories, step.Category)) then return false end
 				for _, field in ipairs({"At", "Duration"}) do
 					local value = step[field]
 					if type(value) ~= "number" or value ~= value or value < (field == "At" and 0 or 0.01) or value > 60 then return false end
@@ -544,6 +550,33 @@ local function mount(playerGui, iconId)
 			if macro.Send(key, false) then macro.Held[key] = nil end
 		end
 	end
+	function macro.Equip(category)
+		if category == "Current" then return true end
+		local character = players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid then return false end
+		local function matches(tool)
+			if not tool:IsA("Tool") then return false end
+			local kind = tostring(tool:GetAttribute("WeaponType") or tool.ToolTip or "")
+			if kind == "Blox Fruit" or kind == "Demon Fruit" then kind = "Fruit" end
+			return kind == category
+		end
+		for _, tool in ipairs(character:GetChildren()) do
+			if matches(tool) then return true end
+		end
+		-- Switching weapons during a held skill would cast or release on the wrong tool.
+		if next(macro.Held) then macro.Status = "Weapon switch blocked while holding"; return false end
+		local backpack = players.LocalPlayer:FindFirstChildOfClass("Backpack")
+		for _, tool in ipairs(backpack and backpack:GetChildren() or {}) do
+			if matches(tool) then
+				local ok = pcall(function() humanoid:EquipTool(tool) end)
+				if ok and tool.Parent == character then return true end
+				macro.Status = "Cannot equip weapon"; return false
+			end
+		end
+		macro.Status = "Selected weapon unavailable"
+		return false
+	end
 	function macro.Start(index)
 		macro.Stop()
 		if next(macro.Held) or not focused or inputService:GetFocusedTextBox() or not aim.alive then return end
@@ -553,7 +586,7 @@ local function mount(playerGui, iconId)
 		local events = {}
 		for _, step in ipairs(localSettings.Macro[index].Steps) do
 			if step.Enabled then
-				table.insert(events, {At = step.At, Key = step.Key, Down = true})
+				table.insert(events, {At = step.At, Key = step.Key, Category = step.Category or "Current", Down = true})
 				table.insert(events, {At = step.At + (step.Mode == "Hold" and step.Duration or 0.03), Key = step.Key, Down = false})
 			end
 		end
@@ -581,6 +614,7 @@ local function mount(playerGui, iconId)
 		running.Time += dt
 		while running.Next <= #running.Events and running.Events[running.Next].At <= running.Time do
 			local event = running.Events[running.Next]
+			if event.Down and not macro.Equip(event.Category) then macro.Stop(); return end
 			-- Record before sending so even a partially failed key-down gets a release attempt.
 			if event.Down then macro.Held[event.Key] = true end
 			if not macro.Send(event.Key, event.Down) then macro.Stop(); return end
@@ -1147,9 +1181,10 @@ local function mount(playerGui, iconId)
 		{name = "Macro", title = "Macro", build = function(page)
 			featureStack(page)
 			local intro = featureSection(page, "MacroIntro", 0)
-			intro.Size = UDim2.new(1, -6, 0, 150)
+			intro.Size = UDim2.new(1, -6, 0, 222)
 			label(intro, "Macro", 0, 28, 20, white, true)
 			label(intro, "Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop.", 34, 116, 14, muted, false)
+			label(intro, "Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Schedule different weapons after Hold ends.", 154, 68, 14, muted, false)
 			local function button(parent, name, text, x, y, width, action)
 				local control = create("TextButton", parent, {Name = name, Text = text, TextSize = 13,
 					Font = Enum.Font.GothamMedium, TextColor3 = accent, BackgroundColor3 = background,
@@ -1160,7 +1195,7 @@ local function mount(playerGui, iconId)
 			for index = 1, 3 do
 				local slotIndex = index
 				local section = featureSection(page, "MacroSlot" .. index, index)
-				section.Size = UDim2.new(1, -6, 0, 484)
+				section.Size = UDim2.new(1, -6, 0, 684)
 				label(section, "Slot " .. index, 0, 28, 18, white, true)
 				local bind = button(section, "Bind", "", 0, 34, 0.5, function() macro.Stop(); macro.Binding = slotIndex end)
 				button(section, "ClearBind", "Clear bind", 0.5, 34, 0.5, function()
@@ -1176,13 +1211,19 @@ local function mount(playerGui, iconId)
 				for order, key in ipairs(macro.Keys) do
 					local stepIndex = order
 					local row = create("Frame", section, {Name = key, BackgroundTransparency = 1,
-						Position = UDim2.fromOffset(0, 120 + (order - 1) * 72), Size = UDim2.new(1, 0, 0, 68)})
+						Position = UDim2.fromOffset(0, 120 + (order - 1) * 112), Size = UDim2.new(1, 0, 0, 108)})
 					label(row, key, 0, 26, 14, white, true).Size = UDim2.new(0.18, 0, 0, 26)
 					local enabled = button(row, "Enabled", "", 0, 30, 0.18, function()
 						macro.Stop(); local s = localSettings.Macro[slotIndex].Steps[stepIndex]; s.Enabled = not s.Enabled
 					end)
 					local mode = button(row, "Mode", "", 0.45, 30, 0.25, function()
 						macro.Stop(); local s = localSettings.Macro[slotIndex].Steps[stepIndex]; s.Mode = s.Mode == "Tap" and "Hold" or "Tap"
+					end)
+					local category = button(row, "Category", "", 0.18, 70, 0.82, function()
+						macro.Stop()
+						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
+						local selected = table.find(macro.Categories, step.Category or "Current") or 1
+						step.Category = macro.Categories[selected % #macro.Categories + 1]
 					end)
 					local editors = {}
 					for _, spec in ipairs({{"At", "Start (s)", 0.18, 0.27}, {"Duration", "Hold (s)", 0.7, 0.3}}) do
@@ -1206,6 +1247,7 @@ local function mount(playerGui, iconId)
 					table.insert(visualControls, function()
 						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
 						enabled.Text = step.Enabled and "ON" or "OFF"; mode.Text = step.Mode
+						category.Text = "Weapon: " .. translate(step.Category or "Current")
 						for field, editor in pairs(editors) do
 							if not editor:IsFocused() then editor.Text = tostring(step[field]) end
 							editor.TextColor3 = field == "Duration" and step.Mode == "Tap" and muted or white
