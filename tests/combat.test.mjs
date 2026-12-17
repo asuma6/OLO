@@ -953,6 +953,130 @@ for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
   });
 }
 
+
+const bountyController = between(main, '-- Auto Bounty controller:', '-- End Auto Bounty controller.').replace('-- Auto Bounty controller: shared targeting, movement and configured macro skills.', '');
+const bountyFixture = utilityFixture + macroController + `
+game.GetService=originalService
+localSettings.Fly={Enabled=false}; localSettings.AutoFollow={Enabled=false}
+players.PlayerRemoving=signal()
+players.LocalPlayer.DisplayName='Self'
+vectorMeta.__sub=function(a,b) local x,y,z=a.X-b.X,a.Y-b.Y,a.Z-b.Z; return {Magnitude=math.sqrt(x*x+y*y+z*z)} end
+root.Position=Vector3.new(0,0,0)
+local roster={players.LocalPlayer}
+players.GetPlayers=function() return roster end
+local begins,ends,loads=0,0,0
+local combat={IsAlive=function() return true end,
+ CanHunt=function(p) return p~=players.LocalPlayer and not p.Safe and not p.Ally and p.Hum.Health>0 and table.find(roster,p)~=nil end,
+ BeginHunt=function() begins+=1; return true end,EndHunt=function() ends+=1 end}
+local function ensureRuntime() loads+=1 end
+local function enemy(name,distance)
+ local hum={Health=100}
+ local part={Position=Vector3.new(distance,0,0)}
+ local model={FindFirstChild=function(_,key) if key=='HumanoidRootPart' then return part end end,
+ FindFirstChildOfClass=function() return hum end}
+ local p={DisplayName=name,Character=model,Hum=hum,Root=part}
+ table.insert(roster,p); return p
+end
+`;
+
+test('Auto Bounty: validates defaults, speed limits and three slots', async () => {
+ await checkLuau('bounty-validation', bountyFixture + bountyController + `
+assert(not localSettings.AutoBounty.Enabled and bounty.Valid(localSettings.AutoBounty))
+for _,field in ipairs({'Speed','Slot'}) do
+ for _,bad in ipairs({0,-1,401,math.huge,0/0,'1'}) do
+  local value=table.clone(localSettings.AutoBounty); value[field]=bad; assert(not bounty.Valid(value))
+ end
+end
+local value=table.clone(localSettings.AutoBounty); value.Slot=1.5; assert(not bounty.Valid(value))
+value.Slot=3; value.Speed=400; assert(bounty.Valid(value))
+return true
+`);
+});
+
+test('Auto Bounty: closest eligible target, sticky pursuit, death and safe-zone retargeting', async () => {
+ await checkLuau('bounty-targets', bountyFixture + bountyController + `
+local safe=enemy('Safe',1); safe.Safe=true
+local ally=enemy('Ally',2); ally.Ally=true
+local a=enemy('A',50); local b=enemy('B',100)
+localSettings.AutoBounty.Enabled=true; bounty.Update(0.1)
+assert(bounty.Target==a and begins==1 and not macro.Running)
+b.Root.Position=Vector3.new(10,0,0); bounty.Update(0.1); assert(bounty.Target==a)
+a.Hum.Health=0; bounty.Update(0.1); assert(bounty.Target==b and begins==2 and ends==1 and bounty.Run==macro.Running)
+b.Safe=true; bounty.Update(0.1); assert(not bounty.Target and not macro.Running and ends==2)
+return true
+`);
+});
+
+test('Auto Bounty: repeats selected slot, preserves manual macros and releases on pause', async () => {
+ await checkLuau('bounty-macros', bountyFixture + bountyController + `
+local p=enemy('Target',5)
+localSettings.AutoBounty.Enabled=true; localSettings.AutoBounty.Slot=3
+bounty.Update(0.1); assert(macro.Running.Slot==3)
+local old=macro.Running; macro.Running=nil; macro.Status='Ready'; bounty.Update(0.1)
+assert(macro.Running and macro.Running~=old and macro.Running.Slot==3)
+macro.Update(0.01); assert(next(macro.Held))
+typing=true; bounty.Update(0.1); assert(not macro.Running and not next(macro.Held) and not bounty.Root)
+typing=false; macro.Start(1); local manual=macro.Running
+bounty.Update(0.1); assert(macro.Running==manual and not bounty.Target)
+macro.Stop(); bounty.Update(0.1); assert(bounty.Target==p)
+localSettings.Fly.Enabled=true; bounty.Update(0.1); assert(not bounty.Root and not macro.Running)
+localSettings.Fly.Enabled=false; bounty.Update(0.1)
+localSettings.AutoFollow.Enabled=true; bounty.Update(0.1); assert(not bounty.Root)
+return true
+`);
+});
+
+test('Auto Bounty: errors and empty slots stop, stalled targets skip, lifecycle cleanup', async () => {
+ await checkLuau('bounty-cleanup', bountyFixture + bountyController + `
+local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
+bounty.Update(0.1); macro.Stop(); macro.Status='Input unavailable'; bounty.Update(0.1)
+assert(not localSettings.AutoBounty.Enabled and bounty.Status=='Input unavailable')
+for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
+localSettings.AutoBounty.Enabled=true; bounty.Update(0.1)
+assert(not localSettings.AutoBounty.Enabled and bounty.Status=='No enabled macro steps')
+localSettings.Macro[1].Steps[1].Enabled=true; localSettings.AutoBounty.Enabled=true
+bounty.Update(0.1); bounty.Update(31); assert(bounty.Skipped[p.Character] and not bounty.Root)
+bounty.Stop(); bounty.Update(0.1); assert(bounty.Root)
+players.PlayerRemoving:Fire(p); assert(not bounty.Root and not macro.Running)
+bounty.Update(0.1); players.LocalPlayer.CharacterRemoving:Fire(); assert(not bounty.Root)
+bounty.Update(0.1); gui.Destroying:Fire(); assert(not bounty.Alive and not macro.Running and not bounty.Root)
+return true
+`);
+});
+
+test('Auto Bounty: real bridge filters targets and restores temporary Silent Aim settings', async () => {
+ const bridge=vendor.split(bridgeMarker)[1];
+ await checkLuau('bounty-bridge', `
+local Config={Silent={Enabled=false,Mode='Hold',FocusOne=false,UseFOV=true,TeamCheck=false,IgnoreSafeZone=false,MaxDistance=500,ApplySkills=false},ESP={},Settings={}}
+local original=table.clone(Config.Silent)
+local Players={}; local LocalPlayer={Parent=Players}; local target={Parent=Players,Character={}}
+local previous={}; local FocusedPlayer=previous; local StickyTargetPlayer=previous
+local BF={IsPlayerAlive=function(p,m) assert(m==p.Character); return not p.Dead end,
+ IsAlly=function(p) return p.Ally end,IsPlayerInSafeZone=function(p,m) assert(m==p.Character); return p.Safe end}
+local alive=true; local Session={IsAlive=function() return alive end}
+local ToggleStates={Silent=false}; local ScreenGui={}; local function setMenuVisible() end
+local function refreshMenuUI() end; local function resetCombatInput() end
+local function makeBridge()
+` + bridge + `
+end
+local api=makeBridge()
+assert(not api.CanHunt(LocalPlayer) and api.CanHunt(target))
+target.Ally=true; assert(not api.CanHunt(target) and not api.BeginHunt(target)); target.Ally=false
+target.Safe=true; assert(not api.CanHunt(target)); target.Safe=false
+target.Dead=true; assert(not api.CanHunt(target)); target.Dead=false
+assert(api.BeginHunt(target) and Config.Silent.Enabled and Config.Silent.Mode=='Always')
+assert(FocusedPlayer==target and Config.Silent.FocusOne and not Config.Silent.UseFOV)
+local exported=api.ExportConfig(); assert(exported.Silent.Enabled==false and exported.Silent.Mode=='Hold')
+assert(api.BeginHunt(target)); api.EndHunt()
+for key,value in pairs(original) do assert(Config.Silent[key]==value,key) end
+assert(FocusedPlayer==previous and StickyTargetPlayer==previous and ToggleStates.Silent==false)
+api.BeginHunt(target); assert(api.ImportConfig({Silent={Enabled=true,Mode='Toggle'},ESP={},Settings={}}))
+api.EndHunt(); assert(Config.Silent.Enabled and Config.Silent.Mode=='Toggle')
+alive=false; assert(not api.CanHunt(target) and not api.BeginHunt(target))
+return true
+`);
+});
+
 function between(source, start, end) {
   const first = source.indexOf(start);
   const last = source.indexOf(end, first + start.length);
@@ -1186,7 +1310,8 @@ test('b9e14ac wallpaper and supporting files remain unchanged', async () => {
  ]) assert.equal(between(main, start, end), between(baseline, start, end));
  const validation = baseline.split('\n').find(line => line.includes('if type(value.Wallpaper)'));
  assert.ok(validation && main.includes(validation));
- for (const path of ['vendor/DeltaCombat.luau', 'OLO.client.luau', 'OLOGui.luau', 'OLO.rbxmx', 'superbot.app.json']) {
+ assert.equal(vendor.split(bridgeMarker)[0], execFileSync('git', ['show', base + ':vendor/DeltaCombat.luau'], {cwd: root, encoding: 'utf8'}).replaceAll('\r\n', '\n').split(bridgeMarker)[0], 'only the OLO bridge may extend the vendor runtime');
+ for (const path of ['OLO.client.luau', 'OLOGui.luau', 'OLO.rbxmx', 'superbot.app.json']) {
   const previous = execFileSync('git', ['show', base + ':' + path], {cwd: root, encoding: 'utf8'}).replaceAll('\r\n', '\n');
   const current = (await readFile(new URL(path, root), 'utf8')).replaceAll('\r\n', '\n');
   assert.equal(current, previous, path);
@@ -1465,6 +1590,14 @@ crossOptions:FindFirstChild('Dot').Activated:Fire(); assert(not crossOverlay:Fin
 crossButton.Activated:Fire(); assert(not crossOverlay.Enabled)
 local ezButton=body:FindFirstChild('Combat'):FindFirstChild('AutoEZSection'):FindFirstChild('Enabled')
 assert(ezButton and ezButton:FindFirstChild('Label').Text=='Auto EZ' and requests==0)
+local huntSection=body:FindFirstChild('Combat'):FindFirstChild('AutoBountySection')
+local huntButton=huntSection:FindFirstChild('Enabled')
+local huntOptions=huntSection:FindFirstChild('FeatureOptions')
+assert(not huntOptions.Visible); huntButton.MouseButton2Click:Fire(); assert(huntOptions.Visible)
+local huntSlot=huntOptions:FindFirstChild('Slot'):FindFirstChild('Value')
+huntSlot.Text='99'; huntSlot.FocusLost:Fire(); assert(huntSlot.Text=='3')
+local huntSpeed=huntOptions:FindFirstChild('Speed'):FindFirstChild('Value')
+huntSpeed.Text='999'; huntSpeed.FocusLost:Fire(); assert(huntSpeed.Text=='400' and requests==0)
 for _,name in ipairs({'WalkOnWater','AutoHaki','AutoV3','AutoV4'}) do
  local section=utilityPage:FindFirstChild(name..'Section'); assert(section and section:FindFirstChild(name))
 end

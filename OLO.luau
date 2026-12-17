@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.29"
+local VERSION = "v0.0.30"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -53,6 +53,9 @@ local function mount(playerGui, iconId)
 		["3D Prediction"]="3D予測", ["Combat Settings"]="戦闘の詳細設定",
 		["Combat runtime not loaded."]="戦闘機能は未読込です。",
 		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
+		["Auto Bounty/Honor"]="懸賞金・名誉を自動獲得", ["Macro Slot"]="使用するマクロスロット",
+		["No enabled macro steps"]="有効なマクロ枠がありません",
+		["Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply."]="対象の敵を追尾し、近距離で指定マクロを繰り返します。味方・安全地帯を除外。飛行・自動追尾を優先します。PvPは別途有効化してください。報酬・クールダウンはゲーム側の条件に従います。",
 		["Auto Follow"]="自動追尾",
 		["Choose a player below, or Auto (Nearest). Stop 5 studs away. Pass through obstacles only while moving to the target. Fly takes priority. Speed: 1 to 400 studs/s."]="下の一覧から対象を選択、または自動（最も近い人）。5 studs手前で停止。対象へ移動中のみ障害物をすり抜けます。飛行を優先。速度: 1〜400 studs/秒。",
 		["Follow Target"]="追尾対象", ["Auto (Nearest)"]="自動（最も近い人）",
@@ -311,7 +314,7 @@ local function mount(playerGui, iconId)
 	local combatError
 	local visualStatus
 	-- visualControls is declared above, before panel creation
-	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/f2f08952082b77f494c1de60ed62c200f409fdc8/"
+	local combatRoot = "https://raw.githubusercontent.com/asuma6/OLO/37b212f156b16675e044af199b3bfdfd5ad7d764/"
 	local function stopCombat()
 		if combat then combat.Stop(); combat = nil end
 	end
@@ -753,7 +756,7 @@ local function mount(playerGui, iconId)
 			utility.ApplyingSpeed = false
 			-- Blox Fruits can control locomotion separately from Humanoid.WalkSpeed.
 			-- Restrict velocity correction to grounded walking; never replace vertical velocity.
-			if not focused or inputService:GetFocusedTextBox() or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled
+			if not focused or inputService:GetFocusedTextBox() or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled or (localSettings.AutoBounty and localSettings.AutoBounty.Enabled)
 				or humanoid.Sit or humanoid.PlatformStand or humanoid.FloorMaterial == Enum.Material.Air
 				or utility.Value(character, "Busy") == true or (tonumber(utility.Value(character, "Stun")) or 0) > 0 then return end
 			local direction = humanoid.MoveDirection
@@ -783,7 +786,7 @@ local function mount(playerGui, iconId)
 			return character:GetAttribute(name)
 		end
 		function utility.Water(character, root)
-			if not localSettings.Utility.WalkOnWater or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled then
+			if not localSettings.Utility.WalkOnWater or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled or (localSettings.AutoBounty and localSettings.AutoBounty.Enabled) then
 				utility.ClearWater(); return
 			end
 			local params = RaycastParams.new()
@@ -1103,6 +1106,114 @@ local function mount(playerGui, iconId)
 	end)
 	-- End Extras controller.
 
+	-- Auto Bounty controller: shared targeting, movement and configured macro skills.
+	local bounty = {Alive = true, Clock = 0, LastLoad = -10, Status = "Ready", Skipped = {}}
+	localSettings.AutoBounty = {Enabled = false, Speed = 200, Slot = 1}
+	function bounty.Valid(state)
+		return type(state) == "table" and type(state.Enabled) == "boolean"
+			and type(state.Speed) == "number" and state.Speed == state.Speed and state.Speed >= 1 and state.Speed <= 400
+			and type(state.Slot) == "number" and state.Slot >= 1 and state.Slot <= 3 and state.Slot % 1 == 0
+	end
+	function bounty.Release()
+		if bounty.Run and macro.Running == bounty.Run then macro.Stop() end
+		bounty.Run = nil; bounty.Target = nil; bounty.Root = nil
+		if bounty.Runtime then pcall(bounty.Runtime.EndHunt); bounty.Runtime = nil end
+	end
+	function bounty.Stop()
+		bounty.Release(); bounty.Skipped = {}; bounty.Status = "Stopped"
+	end
+	function bounty.Update(dt)
+		bounty.Clock += dt
+		local state = localSettings.AutoBounty
+		if not bounty.Alive or not aim.alive or not state.Enabled then
+			if bounty.Runtime or bounty.Run then bounty.Stop() end
+			return
+		end
+		local character = players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not focused or inputService:GetFocusedTextBox() or macro.Binding or not root or not humanoid or humanoid.Health <= 0
+			or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled then
+			bounty.Release(); bounty.Status = "Standby"; return
+		end
+		if not combat or not combat.IsAlive() then
+			bounty.Release(); bounty.Status = "Loading runtime..."
+			if not bounty.Loading and bounty.Clock - bounty.LastLoad >= 5 then
+				bounty.Loading = true; bounty.LastLoad = bounty.Clock
+				task.spawn(function()
+					local ok = pcall(ensureRuntime)
+					bounty.Loading = nil
+					if not ok or not combat then bounty.Status = "Cannot load runtime. Check your connection." end
+				end)
+			end
+			return
+		end
+		if not combat.CanHunt or not combat.BeginHunt or not combat.EndHunt then
+			state.Enabled = false; bounty.Stop(); bounty.Status = "Cannot load runtime. Check your connection."; return
+		end
+		-- A manually started macro owns its inputs. Never cancel it or restart over it.
+		if macro.Running and macro.Running ~= bounty.Run then
+			bounty.Release(); bounty.Status = "Standby"; return
+		end
+		if bounty.Run and not macro.Running then
+			bounty.Run = nil
+			if macro.Status ~= "Ready" then
+				state.Enabled = false; bounty.Release(); bounty.Status = macro.Status; return
+			end
+		end
+		local target, targetRoot = bounty.Target, bounty.Root
+		local function eligible(player)
+			local model = player.Character
+			local part = model and model:FindFirstChild("HumanoidRootPart")
+			return part and combat.CanHunt(player) and not bounty.Skipped[model] and (part.Position - root.Position).Magnitude <= 3500
+		end
+		if not target or target.Character ~= bounty.Character or not eligible(target) then
+			bounty.Release(); target = nil
+			local distance
+			for _, player in ipairs(players:GetPlayers()) do
+				if eligible(player) then
+					local part = player.Character:FindFirstChild("HumanoidRootPart")
+					local length = (part.Position - root.Position).Magnitude
+					if not distance or length < distance then target, targetRoot, distance = player, part, length end
+				end
+			end
+			if not target then bounty.Status = "No eligible target"; return end
+			bounty.Target = target; bounty.Root = targetRoot; bounty.Character = target.Character
+			bounty.Runtime = combat
+			if not combat.BeginHunt(target) then bounty.Release(); return end
+			bounty.Started = bounty.Clock; bounty.LastHealth = nil; bounty.LastProgress = bounty.Clock
+		end
+		local health = target.Character:FindFirstChildOfClass("Humanoid").Health
+		if health ~= bounty.LastHealth then bounty.LastHealth = health; bounty.LastProgress = bounty.Clock end
+		-- Skip an unreachable or invulnerable character instead of looping forever.
+		if bounty.Clock - bounty.Started > 90 or bounty.Clock - bounty.LastProgress > 30 then
+			bounty.Skipped[target.Character] = true; bounty.Release(); bounty.Status = "No eligible target"; return
+		end
+		bounty.Status = "Target: " .. target.DisplayName
+		if (targetRoot.Position - root.Position).Magnitude > 12 then
+			if bounty.Run then macro.Stop(); bounty.Run = nil end
+			return
+		end
+		if not macro.Running then
+			local enabled = false
+			for _, step in ipairs(localSettings.Macro[state.Slot].Steps) do if step.Enabled then enabled = true; break end end
+			if not enabled then state.Enabled = false; bounty.Release(); bounty.Status = "No enabled macro steps"; return end
+			macro.Start(state.Slot); bounty.Run = macro.Running
+			if not bounty.Run then state.Enabled = false; bounty.Release(); bounty.Status = macro.Status end
+		end
+	end
+	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+		local ok, reason = pcall(bounty.Update, dt)
+		if not ok then localSettings.AutoBounty.Enabled = false; bounty.Stop(); bounty.Status = tostring(reason); warn("OLO Auto Bounty: " .. tostring(reason)) end
+	end))
+	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(bounty.Release))
+	table.insert(aimConnections, players.PlayerRemoving:Connect(function(player)
+		if bounty.Target == player then bounty.Release() end
+	end))
+	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(bounty.Release))
+	gui.Destroying:Connect(function() bounty.Alive = false; bounty.Stop() end)
+	-- End Auto Bounty controller.
+
 	local flight, flightError
 	local followCollisions = {}
 	local function restoreFollowCollisions()
@@ -1159,7 +1270,9 @@ local function mount(playerGui, iconId)
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local camera = workspace.CurrentCamera
 		local following = localSettings.AutoFollow and localSettings.AutoFollow.Enabled and not localSettings.Fly.Enabled
-		local offset = following and root and followOffset(root)
+		local hunting = localSettings.AutoBounty.Enabled and bounty.Root ~= nil and not localSettings.Fly.Enabled and not localSettings.AutoFollow.Enabled
+		local offset = hunting and root and (bounty.Root.Position - root.Position) or (following and root and followOffset(root))
+		following = following or hunting
 		local moving = localSettings.Fly.Enabled or (following and offset ~= nil and offset ~= false)
 		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not moving
 			or not humanoid or humanoid.Health <= 0 or not camera) then stopFlight() end
@@ -1185,7 +1298,7 @@ local function mount(playerGui, iconId)
 				local distance = offset.Magnitude
 				-- Stop five studs away and cap the final step to avoid overshooting.
 				if distance > 5 then
-					direction = offset.Unit * math.min(localSettings.AutoFollow.Speed, (distance - 5) / math.max(dt or 1 / 60, 0.001))
+					direction = offset.Unit * math.min(hunting and localSettings.AutoBounty.Speed or localSettings.AutoFollow.Speed, (distance - 5) / math.max(dt or 1 / 60, 0.001))
 				end
 			else
 				local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
@@ -1200,7 +1313,7 @@ local function mount(playerGui, iconId)
 		end
 		updateFollowCollisions(character, following and direction.Magnitude > 0)
 		flight.velocity.VectorVelocity = direction
-		flight.orientation.CFrame = camera.CFrame.Rotation
+		flight.orientation.CFrame = hunting and offset.Magnitude > 0.01 and CFrame.lookAt(root.Position, bounty.Root.Position).Rotation or camera.CFrame.Rotation
 	end
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
 		focused = false
@@ -1296,6 +1409,7 @@ local function mount(playerGui, iconId)
 		local ok, reason = pcall(updateFlight, dt)
 		if not ok then
 			localSettings.Fly.Enabled = false; localSettings.AutoFollow.Enabled = false
+			localSettings.AutoBounty.Enabled = false; bounty.Stop()
 			flightError = tostring(reason); stopFlight()
 		end
 		if not localSettings.HUD.Enabled then elapsed = 0; frames = 0; return end
@@ -1314,8 +1428,8 @@ local function mount(playerGui, iconId)
 	layoutHUD()
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
-		local numeric = key == "Speed" or group == "Crosshair" and extras.Fields[key] ~= nil
-		local range = group == "Crosshair" and extras.Fields[key]
+		local numeric = key == "Speed" or group == "AutoBounty" and key == "Slot" or group == "Crosshair" and extras.Fields[key] ~= nil
+		local range = group == "AutoBounty" and (key == "Slot" and {1, 3, 1} or key == "Speed" and {1, 400, 10}) or group == "Crosshair" and extras.Fields[key]
 		local minValue = range and range[1] or 1
 		local increment = range and range[3] or 10
 		local maxSpeed = range and range[2] or ((group == "AutoFollow" or group == "Utility") and 400 or 300)
@@ -1369,6 +1483,7 @@ local function mount(playerGui, iconId)
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
 				if group == "AutoFollow" then flightError = nil; stopFlight() end
 				if group == "Utility" then utility.Reset() end
+				if group == "AutoBounty" then bounty.Stop(); stopFlight() end
 				if group == "AutoEZ" then extras.Seen = {}; extras.Status = "Ready" end
 				if group == "Crosshair" then extras.Draw() end
 				if group == "HUD" then refreshHUD() end
@@ -1478,6 +1593,7 @@ local function mount(playerGui, iconId)
 				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
 		if value.AutoEZ ~= nil and (type(value.AutoEZ) ~= "table" or type(value.AutoEZ.Enabled) ~= "boolean") then return false end
+		if value.AutoBounty ~= nil and not bounty.Valid(value.AutoBounty) then return false end
 		if value.Crosshair ~= nil and not extras.Valid(value.Crosshair) then return false end
 		if value.Utility ~= nil and not utility.Valid(value.Utility) then return false end
 		if value.Macro ~= nil and not macro.Valid(value.Macro) then return false end
@@ -1524,7 +1640,8 @@ local function mount(playerGui, iconId)
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
-				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
+				bounty.Stop(); stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
+				localSettings.AutoBounty = localSettings.AutoBounty or {Enabled = false, Speed = 200, Slot = 1}
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
 					localSettings.Utility.FastMode = nil
 				for _, key in ipairs({"AutoPvP", "NoCameraShake"}) do
@@ -1664,6 +1781,14 @@ local function mount(playerGui, iconId)
 			end)
 			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
 			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
+			local hunt = featureSection(page, "AutoBountySection", 5)
+			local huntButton = localOption(hunt, "Auto Bounty/Honor", "AutoBounty", "Enabled", 0)
+			local huntOptions = featureOptions(hunt, huntButton, 46, 260, "Auto Bounty/Honor")
+			localOption(huntOptions, "Speed (studs/s)", "AutoBounty", "Speed", 0)
+			localOption(huntOptions, "Macro Slot", "AutoBounty", "Slot", 46)
+			label(huntOptions, "Follow an eligible enemy and repeat the selected Macro slot at close range. Skips allies and safe zones. Fly and Auto Follow take priority. Enable PvP separately. Server rewards and cooldowns still apply.", 92, 122, 14, muted, false)
+			local huntStatus = label(huntOptions, "Ready", 218, 40, 14, muted, false)
+			table.insert(visualControls, function() huntStatus.Text = bounty.Status end)
 			local ez = featureSection(page, "AutoEZSection", 4)
 			local ezButton = localOption(ez, "Auto EZ", "AutoEZ", "Enabled", 0)
 			local ezOptions = featureOptions(ez, ezButton, 46, 132, "Auto EZ")
