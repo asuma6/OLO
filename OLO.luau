@@ -16,7 +16,12 @@ local function mount(playerGui, iconId)
 	-- Keep source strings so switching languages never translates user names or setting values.
 	local language = "en"
 	local translations = {
-		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定",
+		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ",
+		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
+		["Clear bind"]="割り当て解除", ["Run / Stop"]="開始 / 停止", ["Start (s)"]="開始（秒）", ["Hold (s)"]="保持（秒）",
+		Tap="短押し", Running="実行中", ["Input unavailable"]="入力APIが利用できません",
+		["Press a key (Esc cancels)"]="キーを押す（Escで取消）",
+		["Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop."]="カーソルを動かさずRoblox内に入力します。照準補正は別途ONにしてください。Fは既存の照準動作のままです。開始はマクロ開始からの秒数、保持は秒数です。Tapは0.03秒で解放。同じ開始キーで停止します。",
 		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
 		["Active"]="動作中",
 		["Box Style"]="枠の種類", Corner="四隅", Off="非表示",
@@ -119,7 +124,7 @@ local function mount(playerGui, iconId)
 		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
 			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
 			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Auto Follow"]="自動追尾",
-			File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
+			Bind="開始キー", File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
 		if key and fields[key] then
 			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
 			return fields[key] .. ": " .. (raw and value or translate(value))
@@ -490,6 +495,125 @@ local function mount(playerGui, iconId)
 		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true},
 		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
+	-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.
+	local macro = {Keys = {"Z", "X", "C", "V", "F"}, Running = nil, Held = {}, Binding = nil, Status = "Ready"}
+	function macro.Defaults()
+		local slots = {}
+		for index = 1, 3 do
+			local slot = {Bind = "", Steps = {}}
+			for order, key in ipairs(macro.Keys) do
+				slot.Steps[order] = {Key = key, Enabled = true, At = (order - 1) * 0.5, Mode = "Tap", Duration = 0.5}
+			end
+			slots[index] = slot
+		end
+		return slots
+	end
+	function macro.Valid(slots)
+		if type(slots) ~= "table" or #slots ~= 3 then return false end
+		local binds = {}
+		for _, slot in ipairs(slots) do
+			if type(slot) ~= "table" or type(slot.Bind) ~= "string" or type(slot.Steps) ~= "table" or #slot.Steps ~= 5 then return false end
+			if slot.Bind ~= "" then
+				local ok, key = pcall(function() return Enum.KeyCode[slot.Bind] end)
+				if not ok or not key or slot.Bind == "Unknown" or slot.Bind == "Escape" or table.find(macro.Keys, slot.Bind) or binds[slot.Bind] then return false end
+				binds[slot.Bind] = true
+			end
+			for index, step in ipairs(slot.Steps) do
+				if type(step) ~= "table" or step.Key ~= macro.Keys[index] or type(step.Enabled) ~= "boolean"
+					or (step.Mode ~= "Tap" and step.Mode ~= "Hold") then return false end
+				for _, field in ipairs({"At", "Duration"}) do
+					local value = step[field]
+					if type(value) ~= "number" or value ~= value or value < (field == "At" and 0 or 0.01) or value > 60 then return false end
+				end
+			end
+		end
+		return true
+	end
+	localSettings.Macro = macro.Defaults()
+	function macro.Send(key, down)
+		local ok, reason = pcall(function()
+			game:GetService("VirtualInputManager"):SendKeyEvent(down, Enum.KeyCode[key], false, game)
+		end)
+		if not ok then macro.Status = "Input unavailable"; warn("OLO Macro: " .. tostring(reason)) end
+		return ok
+	end
+	function macro.Stop()
+		if macro.Running and macro.Status == "Running" then macro.Status = "Stopped" end
+		macro.Running = nil
+		for key in pairs(macro.Held) do
+			if macro.Send(key, false) then macro.Held[key] = nil end
+		end
+	end
+	function macro.Start(index)
+		macro.Stop()
+		if next(macro.Held) or not focused or inputService:GetFocusedTextBox() or not aim.alive then return end
+		local character = players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then macro.Status = "Respawning"; return end
+		local events = {}
+		for _, step in ipairs(localSettings.Macro[index].Steps) do
+			if step.Enabled then
+				table.insert(events, {At = step.At, Key = step.Key, Down = true})
+				table.insert(events, {At = step.At + (step.Mode == "Hold" and step.Duration or 0.03), Key = step.Key, Down = false})
+			end
+		end
+		table.sort(events, function(a, b)
+			if a.At == b.At then
+				if a.Down ~= b.Down then return not a.Down end
+				return a.Key < b.Key
+			end
+			return a.At < b.At
+		end)
+		macro.Status = "Running"
+		macro.Running = {Slot = index, Time = 0, Next = 1, Events = events}
+	end
+	function macro.Update(dt)
+		if not macro.Running then
+			if next(macro.Held) then macro.Stop() end
+			return
+		end
+		local character = players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not focused or inputService:GetFocusedTextBox() or not aim.alive or not humanoid or humanoid.Health <= 0 then
+			macro.Stop(); return
+		end
+		local running = macro.Running
+		running.Time += dt
+		while running.Next <= #running.Events and running.Events[running.Next].At <= running.Time do
+			local event = running.Events[running.Next]
+			-- Record before sending so even a partially failed key-down gets a release attempt.
+			if event.Down then macro.Held[event.Key] = true end
+			if not macro.Send(event.Key, event.Down) then macro.Stop(); return end
+			if not event.Down then macro.Held[event.Key] = nil end
+			running.Next += 1
+		end
+		if running.Next > #running.Events then macro.Running = nil; macro.Status = "Ready" end
+	end
+	table.insert(aimConnections, runService.RenderStepped:Connect(macro.Update))
+	table.insert(aimConnections, inputService.InputBegan:Connect(function(input, processed)
+		if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if macro.Binding then
+			if input.KeyCode == Enum.KeyCode.Escape then macro.Binding = nil; return end
+			local key = input.KeyCode.Name
+			if key == "Unknown" or table.find(macro.Keys, key) then return end
+			for _, slot in ipairs(localSettings.Macro) do if slot.Bind == key then slot.Bind = "" end end
+			localSettings.Macro[macro.Binding].Bind = key; macro.Binding = nil
+			return
+		end
+		if processed or inputService:GetFocusedTextBox() or not focused then return end
+		for index, slot in ipairs(localSettings.Macro) do
+			if slot.Bind ~= "" and input.KeyCode == Enum.KeyCode[slot.Bind] then
+				if macro.Running and macro.Running.Slot == index then macro.Stop(); macro.Status = "Stopped"
+				else macro.Start(index) end
+				break
+			end
+		end
+	end))
+	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function() macro.Binding = nil; macro.Stop() end))
+	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(function() macro.Stop() end))
+	gui.Destroying:Connect(function() macro.Stop() end)
+	-- End Macro controller.
+
 	local flight, flightError
 	local followCollisions = {}
 	local function restoreFollowCollisions()
@@ -858,6 +982,7 @@ local function mount(playerGui, iconId)
 			if target ~= nil and (type(target) ~= "number" or target ~= target or target < 0
 				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
+		if value.Macro ~= nil and not macro.Valid(value.Macro) then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
 		end
@@ -901,7 +1026,8 @@ local function mount(playerGui, iconId)
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
-				stopFlight(); localSettings = data.features; flightError = nil
+				stopFlight(); macro.Stop(); macro.Binding = nil; localSettings = data.features; flightError = nil
+				localSettings.Macro = localSettings.Macro or macro.Defaults()
 				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
 				localSettings.AutoFollow.TargetUserId = localSettings.AutoFollow.TargetUserId or 0
 			end
@@ -1017,6 +1143,80 @@ local function mount(playerGui, iconId)
 			table.insert(visualControls, function()
 				followStatus.Text = flightError and ("Fly error: " .. flightError) or (localSettings.AutoFollow.Enabled and "Auto Follow: ON" or "Auto Follow: OFF")
 			end)
+		end},
+		{name = "Macro", title = "Macro", build = function(page)
+			featureStack(page)
+			local intro = featureSection(page, "MacroIntro", 0)
+			intro.Size = UDim2.new(1, -6, 0, 150)
+			label(intro, "Macro", 0, 28, 20, white, true)
+			label(intro, "Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop.", 34, 116, 14, muted, false)
+			local function button(parent, name, text, x, y, width, action)
+				local control = create("TextButton", parent, {Name = name, Text = text, TextSize = 13,
+					Font = Enum.Font.GothamMedium, TextColor3 = accent, BackgroundColor3 = background,
+					BorderSizePixel = 0, Position = UDim2.new(x, 0, 0, y), Size = UDim2.new(width, -6, 0, 34)})
+				finish(control, 6); control.Activated:Connect(action)
+				return control
+			end
+			for index = 1, 3 do
+				local slotIndex = index
+				local section = featureSection(page, "MacroSlot" .. index, index)
+				section.Size = UDim2.new(1, -6, 0, 484)
+				label(section, "Slot " .. index, 0, 28, 18, white, true)
+				local bind = button(section, "Bind", "", 0, 34, 0.5, function() macro.Stop(); macro.Binding = slotIndex end)
+				button(section, "ClearBind", "Clear bind", 0.5, 34, 0.5, function()
+					macro.Stop(); macro.Binding = nil; localSettings.Macro[slotIndex].Bind = ""
+				end)
+				button(section, "Run", "Run / Stop", 0, 74, 0.5, function()
+					macro.Binding = nil
+					if macro.Running and macro.Running.Slot == slotIndex then macro.Stop(); macro.Status = "Stopped"
+					else macro.Start(slotIndex) end
+				end)
+				local status = label(section, "Ready", 74, 34, 13, muted, false)
+				status.Position = UDim2.new(0.5, 0, 0, 74); status.Size = UDim2.new(0.5, -6, 0, 34)
+				for order, key in ipairs(macro.Keys) do
+					local stepIndex = order
+					local row = create("Frame", section, {Name = key, BackgroundTransparency = 1,
+						Position = UDim2.fromOffset(0, 120 + (order - 1) * 72), Size = UDim2.new(1, 0, 0, 68)})
+					label(row, key, 0, 26, 14, white, true).Size = UDim2.new(0.18, 0, 0, 26)
+					local enabled = button(row, "Enabled", "", 0, 30, 0.18, function()
+						macro.Stop(); local s = localSettings.Macro[slotIndex].Steps[stepIndex]; s.Enabled = not s.Enabled
+					end)
+					local mode = button(row, "Mode", "", 0.45, 30, 0.25, function()
+						macro.Stop(); local s = localSettings.Macro[slotIndex].Steps[stepIndex]; s.Mode = s.Mode == "Tap" and "Hold" or "Tap"
+					end)
+					local editors = {}
+					for _, spec in ipairs({{"At", "Start (s)", 0.18, 0.27}, {"Duration", "Hold (s)", 0.7, 0.3}}) do
+						local field = spec[1]
+						local caption = label(row, spec[2], 0, 26, 12, muted, false)
+						caption.Position = UDim2.new(spec[3], 0, 0, 0); caption.Size = UDim2.new(spec[4], -6, 0, 26)
+						local editor = create("TextBox", row, {Name = field, Text = "", TextSize = 14,
+							Font = Enum.Font.Gotham, TextColor3 = white, BackgroundColor3 = background, BorderSizePixel = 0,
+							ClearTextOnFocus = false, Position = UDim2.new(spec[3], 0, 0, 30), Size = UDim2.new(spec[4], -6, 0, 34)})
+						finish(editor, 6); editors[field] = editor
+						editor.FocusLost:Connect(function()
+							macro.Stop()
+							local value = tonumber(editor.Text)
+							local step = localSettings.Macro[slotIndex].Steps[stepIndex]
+							if value and value == value and math.abs(value) < math.huge then
+								step[field] = math.clamp(value, field == "At" and 0 or 0.01, 60)
+							end
+							editor.Text = tostring(step[field])
+						end)
+					end
+					table.insert(visualControls, function()
+						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
+						enabled.Text = step.Enabled and "ON" or "OFF"; mode.Text = step.Mode
+						for field, editor in pairs(editors) do
+							if not editor:IsFocused() then editor.Text = tostring(step[field]) end
+							editor.TextColor3 = field == "Duration" and step.Mode == "Tap" and muted or white
+						end
+					end)
+				end
+				table.insert(visualControls, function()
+					bind.Text = macro.Binding == slotIndex and "Press a key (Esc cancels)" or ("Bind: " .. (localSettings.Macro[slotIndex].Bind ~= "" and localSettings.Macro[slotIndex].Bind or "None"))
+					status.Text = macro.Running and (macro.Running.Slot == slotIndex and "Running" or "Ready") or macro.Status
+				end)
+			end
 		end},
 		{name = "Settings", title = "Settings", height = 520, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)

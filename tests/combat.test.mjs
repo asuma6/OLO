@@ -18,6 +18,126 @@ const defaults = '-- OLO integration defaults. Combat algorithms and input gates
 const modulePath = process.env.LUAU_WEB_MODULE || resolve(homedir(), 'AppData/Local/Temp/OLO-luau-check/node_modules/luau-web/src/index.js');
 const { LuauState } = await import(pathToFileURL(modulePath).href);
 
+
+const macroFixture = `
+local function signal()
+ local callbacks={}
+ return {Connect=function(_,fn) table.insert(callbacks,fn); return {Disconnect=function() end} end,
+ Fire=function(_,...) for _,fn in ipairs(callbacks) do fn(...) end end}
+end
+local Enum={KeyCode=setmetatable({},{__index=function(_,key) if key=='InvalidKey' then error('invalid enum') end; return key end}),UserInputType={Keyboard='Keyboard'}}
+local focused,typing=true,false
+local inputService={InputBegan=signal(),WindowFocusReleased=signal(),GetFocusedTextBox=function() return typing end}
+local gui={Destroying=signal()}
+local aim={alive=true}
+local aimConnections={}
+local runService={RenderStepped=signal()}
+local humanoid={Health=100}
+local players={LocalPlayer={CharacterRemoving=signal(),Character={FindFirstChildOfClass=function() return humanoid end}}}
+local localSettings={}
+local events={}
+local failInput=false
+local game={GetService=function() return {SendKeyEvent=function(_,down,key)
+ if failInput then error('denied') end
+ table.insert(events,{Key=key,Down=down})
+end} end}
+local function warn() end
+`;
+const macroController = between(main, '-- Macro controller:', '-- End Macro controller.').replace('-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.', '');
+
+test("Macro: defaults provide exactly three independent slots and five supported keys", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+assert(#localSettings.Macro==3 and macro.Valid(localSettings.Macro))
+localSettings.Macro[1].Steps[1].At=7
+assert(localSettings.Macro[2].Steps[1].At==0)
+assert(localSettings.Macro[3].Steps[5].Key=='F')
+return true
+`);
+});
+
+test("Macro: Tap sends down then up at the configured start time", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=s.Key=='Z'; s.At=0.2 end
+macro.Start(1); macro.Update(0.19); assert(#events==0)
+macro.Update(0.01); assert(#events==1 and events[1].Down)
+macro.Update(0.031); assert(#events==2 and not events[2].Down and not macro.Running)
+return true
+`);
+});
+
+test("Macro: Hold duration overlaps an independently timed Tap", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Mode='Hold'; z.At=0; z.Duration=1
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0.2
+macro.Start(1); macro.Update(0); macro.Update(0.2); macro.Update(0.04)
+assert(#events==3 and events[1].Key=='Z' and events[1].Down and events[2].Key=='X' and not events[3].Down)
+assert(macro.Held.Z); macro.Update(0.77); assert(not next(macro.Held) and events[4].Key=='Z')
+return true
+`);
+});
+
+test("Macro: typing, death, focus loss and unload release held keys", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,stop in ipairs({'typing','death','focus','unload','respawn'}) do
+ typing=false; humanoid.Health=100; aim.alive=true
+local s=localSettings.Macro[1].Steps[1]; s.Mode='Hold'; s.Duration=5
+macro.Start(1); macro.Update(0); assert(macro.Held.Z)
+if stop=='typing' then typing=true; macro.Update(0)
+elseif stop=='death' then humanoid.Health=0; macro.Update(0)
+elseif stop=='focus' then inputService.WindowFocusReleased:Fire()
+elseif stop=='respawn' then players.LocalPlayer.CharacterRemoving:Fire()
+else gui.Destroying:Fire() end
+assert(not macro.Running and not next(macro.Held) and not events[#events].Down)
+end
+return true
+`);
+});
+
+test("Macro: switching slots releases the old slot and snapshots its timeline", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+macro.Start(1); macro.Update(0); assert(macro.Held.Z)
+macro.Start(2); assert(not macro.Held.Z and not events[#events].Down)
+localSettings.Macro[2].Steps[1].At=30
+macro.Update(0); assert(macro.Held.Z)
+return true
+`);
+});
+
+test("Macro: invalid macro settings reject NaN, bad modes, duplicate binds and bad keys", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,bad in ipairs({-1,61,math.huge,0/0,'1'}) do
+local slots=macro.Defaults(); slots[1].Steps[1].At=bad; assert(not macro.Valid(slots)) end
+local slots=macro.Defaults(); slots[1].Steps[1].Mode='Invalid'; assert(not macro.Valid(slots))
+slots=macro.Defaults(); slots[1].Bind='K'; slots[2].Bind='K'; assert(not macro.Valid(slots))
+slots=macro.Defaults(); slots[1].Bind='Z'; assert(not macro.Valid(slots))
+slots=macro.Defaults(); slots[1].Bind='InvalidKey'; assert(not macro.Valid(slots))
+slots=macro.Defaults(); slots[1].Steps[1].Key='Q'; assert(not macro.Valid(slots))
+return true
+`);
+});
+
+test("Macro: input failure stops the macro and retries key release", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+failInput=true; macro.Start(1); macro.Update(0)
+assert(not macro.Running and macro.Status=='Input unavailable' and macro.Held.Z)
+failInput=false; macro.Update(0); assert(not next(macro.Held) and not events[#events].Down)
+return true
+`);
+});
+
+test("Macro: bind capture, clear and processed input do not start recursive skill macros", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+macro.Binding=1
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode={Name='Z'}},false); assert(macro.Binding==1)
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode={Name='K'}},false); assert(not macro.Binding and localSettings.Macro[1].Bind=='K')
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},true); assert(not macro.Running)
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false); assert(macro.Running)
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false); assert(not macro.Running)
+return true
+`);
+});
+
 for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
   test(`${name}: actual Luau compiler accepts the complete file`, async () => {
     const vm = await LuauState.createAsync();
@@ -368,7 +488,7 @@ local avatarFail=false
 local avatar
 local render=signal()
 local keys, typing = {}, nil
-local inputService={InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal(),WindowFocused=signal(),
+local inputService={InputBegan=signal(),InputChanged=signal(),InputEnded=signal(),WindowFocusReleased=signal(),WindowFocused=signal(),
  GetFocusedTextBox=function() return typing end,IsKeyDown=function(_,key) return keys[key] or false end}
 local roster={player}
 local playerService={LocalPlayer=player,PlayerAdded=signal(),PlayerRemoving=signal(),GetPlayers=function() return table.clone(roster) end,
@@ -379,7 +499,9 @@ local playerService={LocalPlayer=player,PlayerAdded=signal(),PlayerRemoving=sign
  end}
 local workspace={CurrentCamera=nil}
 local pingFail=false
+local macroEvents={}
 local game={GetService=function(_,name)
+ if name=='VirtualInputManager' then return {SendKeyEvent=function(_,down,key) table.insert(macroEvents,{down=down,key=key}) end} end
  if name=='Stats' then if pingFail then error('stats unavailable') end; return {Network={ServerStatsItem={['Data Ping']={GetValue=function() return 42.4 end}}}} end
  if name=='UserInputService' then return inputService end
  if name=='Players' then return playerService end
@@ -719,6 +841,44 @@ languageButton.Activated:Fire(); render:Fire(1/60)
 assert(languageButton.Text=='Language: English' and tabs:FindFirstChild('Home').Text=='Home')
 assert(runtimeCaption.Text=='Focus Target' and runtimeValue.Text=='Hold' and lateCaption.Text=='Predict X')
 assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='Speed (studs/s)')
+-- Macro slots expose independent timing, modes and key bindings.
+local macroPage=body:FindFirstChild('Macro')
+assert(macroPage and tabs:FindFirstChild('Macro'))
+local ms1=macroPage:FindFirstChild('MacroSlot1')
+local ms2=macroPage:FindFirstChild('MacroSlot2')
+local ms3=macroPage:FindFirstChild('MacroSlot3')
+assert(ms1 and ms2 and ms3 and not macroPage:FindFirstChild('MacroSlot4'))
+local beforeMacroCharacter=player.Character
+player.Character=character()
+for _,key in ipairs({'X','C','V','F'}) do ms1:FindFirstChild(key):FindFirstChild('Enabled').Activated:Fire() end
+local mz=ms1:FindFirstChild('Z')
+mz:FindFirstChild('Mode').Activated:Fire()
+mz:FindFirstChild('Duration').Text='0.4'; mz:FindFirstChild('Duration').FocusLost:Fire()
+mz:FindFirstChild('At').Text='0.2'; mz:FindFirstChild('At').FocusLost:Fire()
+ms1:FindFirstChild('Bind').Activated:Fire()
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode={Name='K'}},false)
+render:Fire(0)
+assert(ms1:FindFirstChild('Bind').Text=='Bind: K')
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false)
+render:Fire(0.1); assert(#macroEvents==0)
+render:Fire(0.1); assert(#macroEvents==1 and macroEvents[1].down and macroEvents[1].key=='Z')
+render:Fire(0.2); assert(#macroEvents==1)
+render:Fire(0.21); assert(#macroEvents==2 and not macroEvents[2].down)
+-- Stop the held key immediately on focus loss, or by repeating the bind.
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false)
+render:Fire(0.2); assert(macroEvents[#macroEvents].down)
+inputService.WindowFocusReleased:Fire(); assert(not macroEvents[#macroEvents].down)
+inputService.WindowFocused:Fire()
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false)
+render:Fire(0.2)
+inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false)
+assert(not macroEvents[#macroEvents].down)
+-- Tap and Hold configuration is separate for every key and slot.
+render:Fire(0)
+assert(mz:FindFirstChild('Mode').Text=='Hold')
+assert(ms2:FindFirstChild('Z'):FindFirstChild('Mode').Text=='Tap')
+assert(ms3:FindFirstChild('F'):FindFirstChild('Mode').Text=='Tap')
+player.Character=beforeMacroCharacter
 local saveConfig=configPage:FindFirstChild('SaveConfig')
 local loadConfig=configPage:FindFirstChild('LoadConfig')
 local configStatus=configPage:FindFirstChild('ConfigStatus')
@@ -736,7 +896,21 @@ panel.Position=UDim2.fromOffset(0,0)
 loadConfig.Activated:Fire()
 assert(Config.Silent.Enabled and not Config.Silent.Prediction and Config.Silent.Mode=='Hold')
 assert(Config.ESP.Enabled and Config.ESP.Box=='2D' and Config.ESP.MaxDistance==3250)
-assert(panel.Position.X.Offset==100 and panel.Position.Y.Offset==120)
+assert(panel.Position.X.Offset==100 and panel.Position.Y.Offset==120, configStatus.Text)
+-- Macro timing and binding settings round-trip, with invalid loads rejected atomically.
+local macroSaved=encodedValues[tonumber(stored['OLO-config-12345.json'])]
+assert(macroSaved.features.Macro[1].Bind=='K' and macroSaved.features.Macro[1].Steps[1].Mode=='Hold')
+assert(macroSaved.features.Macro[1].Steps[1].At==0.2 and macroSaved.features.Macro[1].Steps[1].Duration==0.4)
+macroSaved.features.Macro[1].Steps[1].At=-1
+Config.ESP.MaxDistance=777; loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==777)
+macroSaved.features.Macro[1].Steps[1].At=0.2
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==3250)
+local oldMacro=macroSaved.features.Macro; macroSaved.features.Macro=nil
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(ms1:FindFirstChild('Bind').Text=='Bind: None' and mz:FindFirstChild('Mode').Text=='Tap')
+macroSaved.features.Macro=oldMacro
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(ms1:FindFirstChild('Bind').Text=='Bind: K' and mz:FindFirstChild('Mode').Text=='Hold')
 -- Malformed/account-mismatched files leave the current settings untouched.
 local savedText=stored['OLO-config-12345.json']
 stored['OLO-config-12345.json']='broken'
