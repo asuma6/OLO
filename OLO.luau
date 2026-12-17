@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.33"
+local VERSION = "v0.0.34"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -2137,8 +2137,48 @@ local function mount(playerGui, iconId)
 		panel.Visible = not panel.Visible
 		ui.Paint(outline, "Color", panel.Visible and accent or line)
 	end)
+	-- Execute splash: mounted before playback; no external assets or delayed tasks.
+	local function playStartup()
+		if not ui.Alive or not ui.Motion then return end
+		local splash = create("Frame", gui, {Name = "ExecuteSplash", BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1), ZIndex = 100, Active = false})
+		local card = create("Frame", splash, {Name = "Card", AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.54), Size = UDim2.new(0.8, 0, 0, 176),
+			BackgroundColor3 = background, BorderSizePixel = 0, ZIndex = 100})
+		create("UISizeConstraint", card, {MaxSize = Vector2.new(360, 176)})
+		finish(card, 10)
+		local scale = create("UIScale", card, {Scale = 0.94})
+		local title = create("TextLabel", card, {Name = "Brand", Text = "OLO", TextSize = 36,
+			Font = Enum.Font.GothamBold, TextColor3 = white, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 0, 48), ZIndex = 101})
+		local caption = create("TextLabel", card, {Name = "Status", Text = "Ready", TextSize = 12,
+			Font = Enum.Font.GothamMedium, TextColor3 = muted, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(0, 84), Size = UDim2.new(1, 0, 0, 24), ZIndex = 101})
+		local track = create("Frame", card, {Name = "Track", BackgroundColor3 = line, BorderSizePixel = 0,
+			Position = UDim2.new(0, 28, 1, -32), Size = UDim2.new(1, -56, 0, 2), ZIndex = 101})
+		local sweep = create("Frame", track, {Name = "Sweep", BackgroundColor3 = accent, BorderSizePixel = 0,
+			Size = UDim2.fromScale(0, 1), ZIndex = 102})
+		-- This is an entrance sweep, not a fabricated asset-loading percentage.
+		ui.Show(card, true)
+		ui.To(card, "Position", UDim2.fromScale(0.5, 0.5), 0.4)
+		ui.To(scale, "Scale", 1, 0.4)
+		ui.To(sweep, "Size", UDim2.fromScale(1, 1), 0.85, function()
+			for _, item in ipairs(card:GetDescendants()) do
+				if item:IsA("TextLabel") then ui.To(item, "TextTransparency", 1, 0.25) end
+				if item:IsA("GuiObject") then ui.To(item, "BackgroundTransparency", 1, 0.25) end
+				if item:IsA("UIStroke") then ui.To(item, "Transparency", 1, 0.25) end
+			end
+			ui.To(scale, "Scale", 0.98, 0.25)
+			ui.To(card, "BackgroundTransparency", 1, 0.25, function()
+				ui.Fades[card] = nil; ui.Shown[card] = nil
+				splash:Destroy()
+			end)
+		end)
+	end
+	-- End Execute splash.
 	gui.Parent = playerGui
 	layout()
+	playStartup()
 end
 
 local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")

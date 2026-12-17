@@ -993,6 +993,58 @@ local function finishTweens()
 end
 `;
 
+const startupController = between(main, '-- Execute splash:', '-- End Execute splash.');
+const startupFixture = uiFixture + uiController + `
+local gui={children={}}
+local Vector2={new=function(x,y) return {X=x,Y=y} end}
+local UDim2={fromScale=function(x,y) return x end,fromOffset=function(x,y) return y end,new=function(x,ox,y,oy) return x end}
+Enum.Font={GothamBold='Bold',GothamMedium='Medium'}
+local function create(class,parent,props)
+ local item={ClassName=class,children={},BackgroundTransparency=0,TextTransparency=0,TextStrokeTransparency=1,Transparency=0}
+ for key,value in pairs(props) do item[key]=value end
+ function item:IsA(kind) return self.ClassName==kind or (kind=='GuiObject' and (self.ClassName=='Frame' or self.ClassName=='TextLabel')) end
+ function item:GetDescendants()
+  local result={}; for _,child in ipairs(self.children) do table.insert(result,child); for _,desc in ipairs(child:GetDescendants()) do table.insert(result,desc) end end; return result
+ end
+ function item:Destroy() self.destroyed=true end
+ if parent then table.insert(parent.children,item) end
+ ui.Track(item,props); return item
+end
+local function finish(card) return create('UIStroke',card,{Transparency=0.35}) end
+` + startupController;
+
+test('Execute splash: visible entrance, sweep and automatic cleanup without opening the panel', async () => {
+ await checkLuau('execute-splash', startupFixture + `
+playStartup()
+local splash=gui.children[1]; local card=splash.children[1]
+assert(splash.Name=='ExecuteSplash' and splash.Active==false and splash.ZIndex==100)
+assert(card.Visible and card.Position==0.5)
+local scale,title,track
+for _,child in ipairs(card.children) do
+ if child.ClassName=='UIScale' then scale=child end
+ if child.Name=='Brand' then title=child end
+ if child.Name=='Track' then track=child end
+end
+assert(scale.Scale==0.94 and title.Text=='OLO' and title.TextTransparency==1)
+advanceTweens(0.5)
+assert(scale.Scale>0.94 and scale.Scale<1 and title.TextTransparency<1)
+assert(track.children[1].Size==0.5 and not splash.destroyed)
+finishTweens(); assert(not splash.destroyed and scale.Scale==1)
+finishTweens(); assert(splash.destroyed and ui.Fades[card]==nil and ui.Shown[card]==nil)
+return true
+`);
+});
+test('Execute splash: reduced motion skips overlay and unload cancels unfinished playback', async () => {
+ await checkLuau('execute-splash-cleanup', startupFixture + `
+ui.SetMotion(false); playStartup(); assert(#gui.children==0)
+ui.SetMotion(true); playStartup(); local splash=gui.children[1]
+ui.Stop(); finishTweens(); assert(not splash.destroyed)
+for _,record in ipairs(tweenQueue) do assert(record.Cancelled) end
+playStartup(); assert(#gui.children==1)
+return true
+`);
+});
+
 test("GUI categories: whole pages and underline slide in both directions without fading", async () => {
  const navigation = between(main, '\tlocal tabs = {}', '\n\tfor i, spec in ipairs(pages) do');
  await checkLuau("gui-category-slide", uiFixture + `
@@ -1607,7 +1659,7 @@ local UDim={new=function(...) return {...} end}
 local function udim2(xs,x,ys,y) return {xs,x,ys,y,X={Scale=xs,Offset=x},Y={Scale=ys,Offset=y}} end
 local UDim2={new=udim2,fromOffset=function(x,y) return udim2(0,x,0,y) end,fromScale=function(x,y) return udim2(x,0,y,0) end}
 local Color3={fromHex=function(s) return s end,new=function(...) return {...} end,fromRGB=function(...) return {...} end}
-local Vector2={zero={}}
+local Vector2={zero={},new=function(x,y) return {X=x,Y=y} end}
 local vectorMeta={}
 local function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end
 vectorMeta.__add=function(a,b) return vector(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
