@@ -963,13 +963,25 @@ local TweenInfo={new=function(duration,style,direction) return {duration,style,d
 local Enum={EasingStyle={Quart='Quart'},EasingDirection={Out='Out'},PlaybackState={Completed='Completed'}}
 local tweenQueue={}
 local service={Create=function(_,item,info,goals)
- local record={Item=item,Goals=goals,Info=info}
+ local record={Item=item,Goals=goals,Info=info,Start={}}
+ for key in pairs(goals) do record.Start[key]=item[key] end
  record.Tween={Completed={Once=function(_,fn) record.Callback=fn end},
   Play=function() record.Played=true end,
   Cancel=function() record.Cancelled=true; if record.Callback then record.Callback('Cancelled') end end}
  table.insert(tweenQueue,record); return record.Tween
 end}
 local game={GetService=function(_,name) assert(name=='TweenService'); return service end}
+local function advanceTweens(fraction)
+ for _,record in ipairs(tweenQueue) do
+  if record.Played and not record.Cancelled and not record.Finished then
+   for key,value in pairs(record.Goals) do
+    if type(value)=='number' and type(record.Start[key])=='number' then
+     record.Item[key]=record.Start[key]+(value-record.Start[key])*fraction
+    end
+   end
+  end
+ end
+end
 local function finishTweens()
  for _,record in ipairs(table.clone(tweenQueue)) do
   if record.Played and not record.Cancelled and not record.Finished then
@@ -1014,13 +1026,54 @@ return true
 
 test('GUI motion: tab changes fade the selected page and reduced motion completes immediately', async () => {
  await checkLuau('gui-tab-motion', uiFixture + uiController + `
-local first={Visible=false,GroupTransparency=0}; local second={Visible=false,GroupTransparency=0}
-ui.Show(first,true); assert(first.Visible and first.GroupTransparency==0.18)
-ui.Show(first,false); ui.Show(second,true); ui.Show(first,true); ui.Show(second,false)
-finishTweens(); assert(first.Visible and not second.Visible and first.GroupTransparency==0)
-ui.Motion=false; ui.Show(second,true); assert(second.Visible and second.GroupTransparency==0)
+local function page()
+ local text={TextTransparency=0.2,TextStrokeTransparency=1}
+ function text:IsA(class) return class=='TextLabel' end
+ return {Visible=false,GetDescendants=function() return {text} end,IsA=function() return false end},text
+end
+local first,text=page(); local second,other=page()
+ui.Show(first,true); assert(first.Visible and text.TextTransparency==1)
+local count=#tweenQueue; ui.Show(first,true); assert(#tweenQueue==count)
+ui.Show(first,false); assert(text.TextTransparency==0.2)
+ui.Show(second,true); ui.Show(first,true); ui.Show(second,false)
+finishTweens(); assert(first.Visible and not second.Visible and text.TextTransparency==0.2 and other.TextTransparency==0.2)
+ui.Motion=false; ui.Show(second,true); assert(second.Visible and other.TextTransparency==0.2)
 return true
 `);
+});
+
+test('GUI motion: native descendants visibly interpolate without resetting on refresh', async () => {
+ await checkLuau('gui-native-fade-progress', uiFixture + uiController + `
+local text={TextTransparency=0,TextStrokeTransparency=1}
+function text:IsA(class) return class=='TextLabel' end
+local page={GetDescendants=function() return {text} end,IsA=function() return false end}
+ui.Show(page,true); assert(text.TextTransparency==1)
+advanceTweens(0.5); assert(text.TextTransparency==0.5)
+local count=#tweenQueue; ui.Show(page,true)
+assert(#tweenQueue==count and text.TextTransparency==0.5)
+ui.SetMotion(false); assert(text.TextTransparency==0)
+ui.SetMotion(true); ui.Show(page,false); ui.Show(page,true)
+advanceTweens(0.5); assert(text.TextTransparency==0.5)
+ui.Show(page,false); assert(not page.Visible and text.TextTransparency==0)
+finishTweens(); assert(text.TextTransparency==0)
+return true
+`);
+});
+
+test('GUI motion: explicit immediate settlement cancels even an identical active goal', async () => {
+ await checkLuau('gui-immediate-goal', uiFixture + uiController + `
+local item={Value=0}
+ui.To(item,'Value',1,0.3); advanceTweens(0.5); assert(item.Value==0.5)
+ui.To(item,'Value',1,0)
+assert(item.Value==1 and tweenQueue[1].Cancelled and not ui.Active[item].Value)
+return true
+`);
+});
+
+test('GUI motion: scrolling pages use Frames and toggle backgrounds share the tween path', () => {
+ assert.doesNotMatch(main, /create\("CanvasGroup"/);
+ assert.match(main, /ui\.Paint\(button, "BackgroundColor3", value and line or background\)/);
+ assert.match(main, /ui\.Paint\(button, "BackgroundColor3", current and line or background\)/);
 });
 
 test('GUI motion: disabling midway settles layout and executes final visibility callbacks', async () => {
@@ -1075,6 +1128,7 @@ local options=featureOptions(page,button,46,148,'Fly')
 assert(not options.Visible and options.ClipsDescendants and options.Size.Y.Offset==0)
 button.MouseButton2Click:Fire(); assert(options.Visible)
 local first=tweenQueue[#tweenQueue]
+assert(first.Info[1]==0.3 and tweenQueue[#tweenQueue-1].Goals.Rotation==90)
 options.Size=UDim2.new(1,0,0,70); options.Changed:Fire(); assert(page.Size.Y.Offset==164)
 button.MouseButton2Click:Fire(); assert(first.Cancelled and options.Visible)
 button.MouseButton2Click:Fire(); finishTweens()
@@ -1397,13 +1451,13 @@ local function signal()
 end
 local nodes={}
 local Instance={new=function(class)
- local n={ClassName=class, Name=class, DescendantAdded=signal(), children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(), Focused=signal(),
+ local n={ClassName=class, Name=class, TextTransparency=0,TextStrokeTransparency=1,BackgroundTransparency=0,ImageTransparency=0,Transparency=0,Rotation=0, DescendantAdded=signal(), children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(), Focused=signal(),
   AbsoluteSize={X=1920,Y=1080}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
  function n:WaitForChild(name) return self:FindFirstChild(name) end
  function n:FindFirstChildOfClass(class) for _,v in ipairs(self.children) do if v.ClassName==class and not v.destroyed then return v end end end
- function n:IsA(class) return self.ClassName==class or (class=='BasePart' and (self.ClassName=='Part' or self.ClassName=='MeshPart')) end
+ function n:IsA(class) return self.ClassName==class or (class=='GuiObject' and (self.ClassName=='Frame' or self.ClassName=='TextLabel' or self.ClassName=='TextButton' or self.ClassName=='TextBox' or self.ClassName=='ImageLabel' or self.ClassName=='ImageButton')) or (class=='BasePart' and (self.ClassName=='Part' or self.ClassName=='MeshPart')) end
  function n:GetDescendants()
   local result={}
   for _,child in ipairs(self.children) do
@@ -1573,7 +1627,7 @@ local flyButton=flySection:FindFirstChild('Enabled')
 local flyOptions=flySection:FindFirstChild('FeatureOptions')
 assert(not flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▶')
 flyButton.MouseButton2Click:Fire()
-assert(flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▼')
+assert(flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Rotation==90)
 assert(flySection:FindFirstChild('OptionsHint').Position.Y.Offset==194)
 local speed=flyOptions:FindFirstChild('Speed'):FindFirstChild('Value')
 assert(flyOptions:FindFirstChild('Speed').ClassName=='Frame')
@@ -1806,12 +1860,12 @@ end
 visual:FindFirstChild('Enabled').MouseButton2Click:Fire()
 assert(visualOptions.Visible and visual.Size[4]==890)
 assert(visual:FindFirstChild('OptionsHint').Position.Y.Offset==visualOptions.Position.Y.Offset+visualOptions.Size[4])
-assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Text=='▼')
+assert(visual:FindFirstChild('Enabled'):FindFirstChild('OptionsArrow').Rotation==90)
 assert(not combatOptions.Visible and requests==0 and not Config.ESP.Enabled)
 combatPage:FindFirstChild('enabled').MouseButton2Click:Fire()
 assert(combatOptions.Visible and combatPage.Size[4]==414)
 assert(combatPage:FindFirstChild('OptionsHint').Position.Y.Offset==combatOptions.Position.Y.Offset+combatOptions.Size[4])
-assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Text=='▼')
+assert(combatPage:FindFirstChild('enabled'):FindFirstChild('OptionsArrow').Rotation==90)
 assert(requests==0 and not Config.Silent.Enabled)
 gui:FindFirstChild('ToggleOLO').Activated:Fire()
 tabs:FindFirstChild('Visuals').Activated:Fire()

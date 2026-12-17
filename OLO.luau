@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.31"
+local VERSION = "v0.0.32"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -15,7 +15,8 @@ local function mount(playerGui, iconId)
 	local line = Color3.fromHex("243833")
 	-- UI motion and semantic themes. Repeated updates reuse goals; interrupted tweens are cancelled.
 	local ui = {Theme = "Mint", Motion = true, Alive = true,
-		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"})}
+		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"}),
+		Shown = setmetatable({}, {__mode = "k"}), Fades = setmetatable({}, {__mode = "k"})}
 	ui.Themes = {
 		Mint = {"00FFCC", "090E0D", "F1FAF8", "A0B6B1", "243833", "101C19"},
 		Ocean = {"70C8FF", "0B1220", "F0F6FF", "A9BBD1", "2B4059", "142238"},
@@ -33,9 +34,9 @@ local function mount(playerGui, iconId)
 		local active = ui.Active[item]
 		if not active then active = {}; ui.Active[item] = active end
 		local previous = active[property]
-		if previous and previous.Goal == goal then return end
+		if previous and previous.Goal == goal and duration ~= 0 then return end
 		if previous then active[property] = nil; previous.Tween:Cancel() end
-		if not ui.Motion or item[property] == goal then
+		if not ui.Motion or duration == 0 or item[property] == goal then
 			item[property] = goal
 			if completed then completed() end
 			return
@@ -76,14 +77,36 @@ local function mount(playerGui, iconId)
 		return true
 	end
 	function ui.Show(page, visible)
+		if ui.Shown[page] == visible then return end
+		ui.Shown[page] = visible
+		-- Restore interrupted fades before taking another snapshot. Ordinary Frames avoid
+		-- CanvasGroup's offscreen texture/clipping limits on tall scrolling pages.
+		for item, properties in pairs(ui.Fades[page] or {}) do
+			for property, value in pairs(properties) do ui.To(item, property, value, 0) end
+		end
+		ui.Fades[page] = nil
 		page.Visible = visible
-		if visible then
-			local active = ui.Active[page]
-			if active and active.GroupTransparency then
-				local entry = active.GroupTransparency; active.GroupTransparency = nil; entry.Tween:Cancel()
+		if not visible or not ui.Motion then return end
+		local fades = {}; ui.Fades[page] = fades
+		local items = page:GetDescendants(); table.insert(items, page)
+		for _, item in ipairs(items) do
+			local properties = {}
+			if item:IsA("TextLabel") or item:IsA("TextButton") or item:IsA("TextBox") then
+				properties.TextTransparency = item.TextTransparency
+				properties.TextStrokeTransparency = item.TextStrokeTransparency
 			end
-			page.GroupTransparency = ui.Motion and 0.18 or 0
-			ui.To(page, "GroupTransparency", 0, 0.18)
+			if item:IsA("ImageLabel") or item:IsA("ImageButton") then properties.ImageTransparency = item.ImageTransparency end
+			if item:IsA("GuiObject") then properties.BackgroundTransparency = item.BackgroundTransparency end
+			if item:IsA("UIStroke") then properties.Transparency = item.Transparency end
+			fades[item] = properties
+			for property, value in pairs(properties) do
+				local active = ui.Active[item]
+				if active and active[property] then value = active[property].Goal; properties[property] = value end
+				if value < 1 then
+					item[property] = 1
+					ui.To(item, property, value, 0.28)
+				end
+			end
 		end
 	end
 	function ui.SetMotion(enabled)
@@ -101,7 +124,7 @@ local function mount(playerGui, iconId)
 		for _, active in pairs(ui.Active) do
 			for property, entry in pairs(active) do active[property] = nil; entry.Tween:Cancel() end
 		end
-		table.clear(ui.Active); table.clear(ui.Bindings)
+		table.clear(ui.Active); table.clear(ui.Bindings); table.clear(ui.Shown); table.clear(ui.Fades)
 	end
 	-- End UI motion and semantic themes.
 	-- Keep source strings so switching languages never translates user names or setting values.
@@ -537,6 +560,10 @@ local function mount(playerGui, iconId)
 			local value = current()
 			status.Text = type(value) == "boolean" and (value and "ON" or "OFF") or tostring(value)
 			ui.Paint(status, "TextColor3", value ~= false and value ~= "Off" and accent or muted)
+			if type(value) == "boolean" then
+				button.AutoButtonColor = false
+				ui.Paint(button, "BackgroundColor3", value and line or background)
+			end
 		end
 		sync()
 		table.insert(visualControls, sync)
@@ -594,8 +621,9 @@ local function mount(playerGui, iconId)
 		button.MouseButton2Click:Connect(function()
 			expanded = not expanded
 			options.Visible = true
-			arrow.Text = expanded and "▼" or "▶"
-			ui.To(options, "Size", UDim2.new(1, 0, 0, expanded and height or 0), expanded and 0.22 or 0.16, function()
+			arrow.Text = "▶"
+			ui.To(arrow, "Rotation", expanded and 90 or 0, 0.22)
+			ui.To(options, "Size", UDim2.new(1, 0, 0, expanded and height or 0), expanded and 0.3 or 0.22, function()
 				options.Visible = expanded
 				resize()
 			end)
@@ -1443,6 +1471,10 @@ local function mount(playerGui, iconId)
 			local current = localSettings[group][key]
 			value.Text = type(current) == "boolean" and (current and "ON" or "OFF") or tostring(current)
 			ui.Paint(value, "TextColor3", current ~= false and accent or muted)
+			if type(current) == "boolean" then
+				button.AutoButtonColor = false
+				ui.Paint(button, "BackgroundColor3", current and line or background)
+			end
 		end
 		table.insert(visualControls, sync); sync()
 		if numeric then
@@ -1858,7 +1890,7 @@ local function mount(playerGui, iconId)
 			for index = 1, 3 do
 				local slotIndex = index
 				local tab = button(slotTabs, "Slot" .. index, "Slot " .. index, (index - 1) / 3, 0, 1 / 3, function() selectSlot(slotIndex) end)
-				local section = create("CanvasGroup", slotPages, {Name = "MacroSlot" .. index, BackgroundTransparency = 1, LayoutOrder = index})
+				local section = create("Frame", slotPages, {Name = "MacroSlot" .. index, BackgroundTransparency = 1, LayoutOrder = index})
 				slots[index] = {page = section, button = tab}
 				section.Size = UDim2.new(1, -6, 0, 1244)
 				label(section, "Slot " .. index, 0, 28, 18, white, true)
@@ -2046,7 +2078,7 @@ local function mount(playerGui, iconId)
 			Name = "Underline", BackgroundColor3 = accent, BorderSizePixel = 0,
 			Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 2),
 		})
-		local page = create("CanvasGroup", body, {
+		local page = create("Frame", body, {
 			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, spec.height or 114),
 		})
 		spec.build(page)
