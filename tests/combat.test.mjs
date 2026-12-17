@@ -997,7 +997,7 @@ const startupController = between(main, '-- Execute splash:', '-- End Execute sp
 const startupFixture = uiFixture + uiController + `
 local gui={children={}}
 local Vector2={new=function(x,y) return {X=x,Y=y} end}
-local UDim2={fromScale=function(x,y) return x end,fromOffset=function(x,y) return y end,new=function(x,ox,y,oy) return x end}
+local UDim2={fromScale=function(x,y) return x end,fromOffset=function(x,y) return x*10000+y end,new=function(x,ox,y,oy) return x end}
 Enum.Font={GothamBold='Bold',GothamMedium='Medium'}
 local function create(class,parent,props)
  local item={ClassName=class,children={},BackgroundTransparency=0,TextTransparency=0,TextStrokeTransparency=1,Transparency=0}
@@ -1013,37 +1013,44 @@ end
 local function finish(card) return create('UIStroke',card,{Transparency=0.35}) end
 ` + startupController;
 
-test('Execute splash: visible entrance, sweep and automatic cleanup without opening the panel', async () => {
- await checkLuau('execute-splash', startupFixture + `
+test('Execute loading: full-screen overlay assembles ten logo strokes before dismissal', async () => {
+ await checkLuau('execute-loading', startupFixture + `
 playStartup()
 local splash=gui.children[1]; local card=splash.children[1]
-assert(splash.Name=='ExecuteSplash' and splash.Active==false and splash.ZIndex==100)
-assert(card.Visible and card.Position==0.5)
-local scale,title,track
+assert(splash.Name=='ExecuteSplash' and splash.Active and splash.BackgroundTransparency==0)
+local logo,caption,track
 for _,child in ipairs(card.children) do
- if child.ClassName=='UIScale' then scale=child end
- if child.Name=='Brand' then title=child end
+ if child.Name=='AssemblingLogo' then logo=child end
+ if child.Name=='Status' then caption=child end
  if child.Name=='Track' then track=child end
 end
-assert(scale.Scale==0.94 and title.Text=='OLO' and title.TextTransparency==1)
-advanceTweens(0.5)
-assert(scale.Scale>0.94 and scale.Scale<1 and title.TextTransparency<1)
-assert(track.children[1].Size==0.5 and not splash.destroyed)
-finishTweens(); assert(not splash.destroyed and scale.Scale==1)
-finishTweens(); assert(splash.destroyed and ui.Fades[card]==nil and ui.Shown[card]==nil)
+assert(#logo.children==10 and caption.Text=='Loading OLO')
+assert(logo.children[1].BackgroundTransparency==0)
+for i=2,10 do assert(logo.children[i].BackgroundTransparency==1) end
+local initial=logo.children[1].Size
+advanceTweens(0.5); assert(logo.children[1].Size>initial)
+for i=1,9 do
+ finishTweens(); assert(not splash.destroyed and caption.Text=='Loading OLO')
+ assert(logo.children[i+1].BackgroundTransparency==0)
+end
+finishTweens(); assert(caption.Text=='Ready' and not splash.destroyed)
+finishTweens(); assert(not splash.destroyed)
+finishTweens(); assert(splash.destroyed)
 return true
 `);
 });
-test('Execute splash: reduced motion skips overlay and unload cancels unfinished playback', async () => {
- await checkLuau('execute-splash-cleanup', startupFixture + `
+test('Execute loading: reduced motion skips overlay and unload cancels stroke chain', async () => {
+ await checkLuau('execute-loading-cleanup', startupFixture + `
 ui.SetMotion(false); playStartup(); assert(#gui.children==0)
 ui.SetMotion(true); playStartup(); local splash=gui.children[1]
-ui.Stop(); finishTweens(); assert(not splash.destroyed)
+ui.Stop(); finishTweens()
 for _,record in ipairs(tweenQueue) do assert(record.Cancelled) end
+local count=#tweenQueue; finishTweens(); assert(#tweenQueue==count)
 playStartup(); assert(#gui.children==1)
 return true
 `);
 });
+
 
 test("GUI categories: whole pages and underline slide in both directions without fading", async () => {
  const navigation = between(main, '\tlocal tabs = {}', '\n\tfor i, spec in ipairs(pages) do');

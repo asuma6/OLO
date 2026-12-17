@@ -2137,43 +2137,60 @@ local function mount(playerGui, iconId)
 		panel.Visible = not panel.Visible
 		ui.Paint(outline, "Color", panel.Visible and accent or line)
 	end)
-	-- Execute splash: mounted before playback; no external assets or delayed tasks.
+	-- Execute splash: procedural logo assembly on a full-screen loading overlay.
 	local function playStartup()
 		if not ui.Alive or not ui.Motion then return end
-		local splash = create("Frame", gui, {Name = "ExecuteSplash", BackgroundTransparency = 1,
-			Size = UDim2.fromScale(1, 1), ZIndex = 100, Active = false})
-		local card = create("Frame", splash, {Name = "Card", AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.54), Size = UDim2.new(0.8, 0, 0, 176),
-			BackgroundColor3 = background, BorderSizePixel = 0, ZIndex = 100})
-		create("UISizeConstraint", card, {MaxSize = Vector2.new(360, 176)})
-		finish(card, 10)
-		local scale = create("UIScale", card, {Scale = 0.94})
-		local title = create("TextLabel", card, {Name = "Brand", Text = "OLO", TextSize = 36,
-			Font = Enum.Font.GothamBold, TextColor3 = white, BackgroundTransparency = 1,
-			Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 0, 48), ZIndex = 101})
-		local caption = create("TextLabel", card, {Name = "Status", Text = "Ready", TextSize = 12,
-			Font = Enum.Font.GothamMedium, TextColor3 = muted, BackgroundTransparency = 1,
-			Position = UDim2.fromOffset(0, 84), Size = UDim2.new(1, 0, 0, 24), ZIndex = 101})
+		local splash = create("Frame", gui, {Name = "ExecuteSplash", BackgroundColor3 = background,
+			BackgroundTransparency = 0, BorderSizePixel = 0,
+			Size = UDim2.fromScale(1, 1), ZIndex = 100, Active = true})
+		local card = create("Frame", splash, {Name = "LogoStage", AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(0.8, 0, 0, 200),
+			BackgroundTransparency = 1, ZIndex = 101})
+		create("UISizeConstraint", card, {MaxSize = Vector2.new(360, 200)})
+		local logo = create("Frame", card, {Name = "AssemblingLogo", AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 24), Size = UDim2.fromOffset(216, 80),
+			BackgroundTransparency = 1, ZIndex = 101})
+		-- Ten growing strokes draw O, L, O in sequence; no image download or fake load percentage.
+		local paths = {
+			{0, 0, 60, 6}, {54, 0, 6, 80}, {0, 74, 60, 6}, {0, 0, 6, 80},
+			{78, 0, 6, 80}, {78, 74, 60, 6},
+			{156, 0, 60, 6}, {210, 0, 6, 80}, {156, 74, 60, 6}, {156, 0, 6, 80},
+		}
+		local strokes = {}
+		for index, path in ipairs(paths) do
+			strokes[index] = create("Frame", logo, {Name = "Stroke" .. index,
+				Position = UDim2.fromOffset(path[1], path[2]),
+				Size = UDim2.fromOffset(path[3] == 6 and 6 or 0, path[3] == 6 and 0 or 6),
+				BackgroundColor3 = accent, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 102})
+		end
+		local caption = create("TextLabel", card, {Name = "Status", Text = "Loading OLO",
+			TextSize = 12, Font = Enum.Font.GothamMedium, TextColor3 = muted, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(0, 132), Size = UDim2.new(1, 0, 0, 24), ZIndex = 102})
 		local track = create("Frame", card, {Name = "Track", BackgroundColor3 = line, BorderSizePixel = 0,
-			Position = UDim2.new(0, 28, 1, -32), Size = UDim2.new(1, -56, 0, 2), ZIndex = 101})
+			Position = UDim2.new(0, 28, 1, -20), Size = UDim2.new(1, -56, 0, 2), ZIndex = 102})
 		local sweep = create("Frame", track, {Name = "Sweep", BackgroundColor3 = accent, BorderSizePixel = 0,
-			Size = UDim2.fromScale(0, 1), ZIndex = 102})
-		-- This is an entrance sweep, not a fabricated asset-loading percentage.
-		ui.Show(card, true)
-		ui.To(card, "Position", UDim2.fromScale(0.5, 0.5), 0.4)
-		ui.To(scale, "Scale", 1, 0.4)
-		ui.To(sweep, "Size", UDim2.fromScale(1, 1), 0.85, function()
-			for _, item in ipairs(card:GetDescendants()) do
-				if item:IsA("TextLabel") then ui.To(item, "TextTransparency", 1, 0.25) end
-				if item:IsA("GuiObject") then ui.To(item, "BackgroundTransparency", 1, 0.25) end
-				if item:IsA("UIStroke") then ui.To(item, "Transparency", 1, 0.25) end
+			Size = UDim2.fromScale(0, 1), ZIndex = 103})
+		local function dismiss()
+			for _, item in ipairs(splash:GetDescendants()) do
+				if item:IsA("TextLabel") then ui.To(item, "TextTransparency", 1, 0.3) end
+				if item:IsA("GuiObject") then ui.To(item, "BackgroundTransparency", 1, 0.3) end
 			end
-			ui.To(scale, "Scale", 0.98, 0.25)
-			ui.To(card, "BackgroundTransparency", 1, 0.25, function()
-				ui.Fades[card] = nil; ui.Shown[card] = nil
-				splash:Destroy()
+			ui.To(splash, "BackgroundTransparency", 1, 0.3, function() splash:Destroy() end)
+		end
+		local function drawStroke(index)
+			if not ui.Alive then return end
+			local stroke, path = strokes[index], paths[index]
+			stroke.BackgroundTransparency = 0
+			ui.To(sweep, "Size", UDim2.fromScale(index / (#paths + 1), 1), 0.13)
+			ui.To(stroke, "Size", UDim2.fromOffset(path[3], path[4]), 0.13, function()
+				if index < #paths then drawStroke(index + 1)
+				else
+					caption.Text = "Ready"
+					ui.To(sweep, "Size", UDim2.fromScale(1, 1), 0.35, dismiss)
+				end
 			end)
-		end)
+		end
+		drawStroke(1)
 	end
 	-- End Execute splash.
 	gui.Parent = playerGui
