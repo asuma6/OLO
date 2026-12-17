@@ -965,6 +965,14 @@ root.Position=Vector3.new(0,0,0)
 local roster={players.LocalPlayer}
 players.GetPlayers=function() return roster end
 local begins,ends,loads=0,0,0
+local safeZones={}
+local worldFind=workspace.FindFirstChild
+workspace.FindFirstChild=function(self,name)
+ if name=='_WorldOrigin' then return {FindFirstChild=function(_,key)
+  assert(key=='SafeZones'); return {GetChildren=function() return safeZones end}
+ end} end
+ return worldFind(self,name)
+end
 local combat={IsAlive=function() return true end,
  CanHunt=function(p) return p~=players.LocalPlayer and not p.Safe and not p.Ally and p.Hum.Health>0 and table.find(roster,p)~=nil end,
  BeginHunt=function() begins+=1; return true end,EndHunt=function() ends+=1 end}
@@ -1040,6 +1048,72 @@ bounty.Stop(); bounty.Update(0.1); assert(bounty.Root)
 players.PlayerRemoving:Fire(p); assert(not bounty.Root and not macro.Running)
 bounty.Update(0.1); players.LocalPlayer.CharacterRemoving:Fire(); assert(not bounty.Root)
 bounty.Update(0.1); gui.Destroying:Fire(); assert(not bounty.Alive and not macro.Running and not bounty.Root)
+return true
+`);
+});
+
+test('Auto Bounty: reference safe-zone markers filter and release a running target', async () => {
+ await checkLuau('bounty-world-safe-zones', bountyFixture + bountyController + `
+local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
+safeZones={{IsA=function() return true end,Position=Vector3.new(405,0,0)}}
+bounty.Update(0.1); assert(not bounty.Target)
+safeZones[1].Position=Vector3.new(406,0,0)
+bounty.Update(0.1); assert(bounty.Target==p and macro.Running)
+macro.Update(0.01); assert(next(macro.Held))
+safeZones[1].Position=Vector3.new(5,0,0)
+bounty.Update(0.1); assert(not bounty.Target and not macro.Running and not next(macro.Held))
+safeZones={}; workspace.FindFirstChild=function() return nil end
+bounty.Update(0.1); assert(bounty.Target==p)
+return true
+`);
+});
+
+test('Auto Bounty: completed players stay skipped after respawn until reset', async () => {
+ await checkLuau('bounty-completed', bountyFixture + bountyController + `
+local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
+bounty.Update(0.1); p.Hum.Health=0; bounty.Update(0.1)
+assert(bounty.Completed[p] and not bounty.Root)
+local replacement=enemy('Replacement',5)
+p.Character=replacement.Character; p.Hum=replacement.Hum; p.Root=replacement.Root
+table.remove(roster,#roster)
+bounty.Update(0.1); assert(not bounty.Target)
+bounty.Stop(); bounty.Update(0.1); assert(bounty.Target==p)
+return true
+`);
+});
+
+test('Auto Bounty: travel progress avoids premature skip but stalled pursuit still times out', async () => {
+ await checkLuau('bounty-travel', bountyFixture + bountyController + `
+local p=enemy('Target',3000); localSettings.AutoBounty.Enabled=true
+bounty.Update(0.1)
+for i=1,40 do p.Root.Position=Vector3.new(3000-i*0.5,0,0); bounty.Update(1) end
+assert(bounty.Target==p and not bounty.Skipped[p.Character])
+bounty.Update(31); assert(not bounty.Target and bounty.Skipped[p.Character])
+return true
+`);
+});
+
+test('Auto Bounty: healing cannot extend a stalled target timer', async () => {
+ await checkLuau('bounty-healing', bountyFixture + bountyController + `
+local p=enemy('Target',50); p.Hum.Health=50; localSettings.AutoBounty.Enabled=true
+bounty.Update(0.1)
+for i=1,4 do p.Hum.Health+=5; bounty.Update(8) end
+assert(not bounty.Target and bounty.Skipped[p.Character])
+return true
+`);
+});
+
+test('Auto Bounty: small knockbacks preserve held skills, large separation releases them', async () => {
+ await checkLuau('bounty-cast-range', bountyFixture + bountyController + `
+local p=enemy('Target',5); localSettings.AutoBounty.Enabled=true
+localSettings.Macro[1].Steps[1].Mode='Hold'; localSettings.Macro[1].Steps[1].Hold=2
+bounty.Update(0.1); macro.Update(0.01); local run=macro.Running; assert(next(macro.Held))
+p.Root.Position=Vector3.new(20,0,0); bounty.Update(0.1)
+assert(macro.Running==run and next(macro.Held))
+p.Root.Position=Vector3.new(41,0,0); bounty.Update(0.1)
+assert(not macro.Running and not next(macro.Held) and bounty.Target==p)
+bounty.Update(0.1); assert(not macro.Running)
+p.Root.Position=Vector3.new(5,0,0); bounty.Update(0.1); assert(macro.Running)
 return true
 `);
 });

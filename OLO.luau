@@ -1107,7 +1107,7 @@ local function mount(playerGui, iconId)
 	-- End Extras controller.
 
 	-- Auto Bounty controller: shared targeting, movement and configured macro skills.
-	local bounty = {Alive = true, Clock = 0, LastLoad = -10, Status = "Ready", Skipped = {}}
+	local bounty = {Alive = true, Clock = 0, LastLoad = -10, Status = "Ready", Skipped = {}, Completed = {}}
 	localSettings.AutoBounty = {Enabled = false, Speed = 200, Slot = 1}
 	function bounty.Valid(state)
 		return type(state) == "table" and type(state.Enabled) == "boolean"
@@ -1116,11 +1116,22 @@ local function mount(playerGui, iconId)
 	end
 	function bounty.Release()
 		if bounty.Run and macro.Running == bounty.Run then macro.Stop() end
-		bounty.Run = nil; bounty.Target = nil; bounty.Root = nil
+		bounty.Run = nil; bounty.Target = nil; bounty.Root = nil; bounty.Character = nil
 		if bounty.Runtime then pcall(bounty.Runtime.EndHunt); bounty.Runtime = nil end
 	end
 	function bounty.Stop()
-		bounty.Release(); bounty.Skipped = {}; bounty.Status = "Stopped"
+		bounty.Release(); bounty.Skipped = {}; bounty.Completed = {}; bounty.Status = "Stopped"
+	end
+	-- Reference: giaphuocklg/auto-bounty, Bounty-Auto.lua (CheckSafeZone / checked / close-range pursuit).
+	-- Read its approach only; never load or execute third-party scripts.
+	function bounty.InSafeZone(part)
+		local origin = workspace:FindFirstChild("_WorldOrigin")
+		local zones = origin and origin:FindFirstChild("SafeZones")
+		if not zones then return false end
+		for _, zone in ipairs(zones:GetChildren()) do
+			if zone:IsA("BasePart") and (zone.Position - part.Position).Magnitude <= 400 then return true end
+		end
+		return false
 	end
 	function bounty.Update(dt)
 		bounty.Clock += dt
@@ -1162,10 +1173,13 @@ local function mount(playerGui, iconId)
 			end
 		end
 		local target, targetRoot = bounty.Target, bounty.Root
+		local previousHumanoid = bounty.Character and bounty.Character:FindFirstChildOfClass("Humanoid")
+		if target and previousHumanoid and previousHumanoid.Health <= 0 then bounty.Completed[target] = true end
 		local function eligible(player)
 			local model = player.Character
 			local part = model and model:FindFirstChild("HumanoidRootPart")
-			return part and combat.CanHunt(player) and not bounty.Skipped[model] and (part.Position - root.Position).Magnitude <= 3500
+			return part and combat.CanHunt(player) and not bounty.Skipped[model] and not bounty.Completed[player]
+				and not bounty.InSafeZone(part) and (part.Position - root.Position).Magnitude <= 3500
 		end
 		if not target or target.Character ~= bounty.Character or not eligible(target) then
 			bounty.Release(); target = nil
@@ -1182,16 +1196,24 @@ local function mount(playerGui, iconId)
 			bounty.Runtime = combat
 			if not combat.BeginHunt(target) then bounty.Release(); return end
 			bounty.Started = bounty.Clock; bounty.LastHealth = nil; bounty.LastProgress = bounty.Clock
+			bounty.BestDistance = (targetRoot.Position - root.Position).Magnitude
 		end
 		local health = target.Character:FindFirstChildOfClass("Humanoid").Health
-		if health ~= bounty.LastHealth then bounty.LastHealth = health; bounty.LastProgress = bounty.Clock end
+		local distance = (targetRoot.Position - root.Position).Magnitude
+		-- Closing the distance counts as progress; healing does not count as damage.
+		if bounty.LastHealth == nil or health < bounty.LastHealth or distance < bounty.BestDistance - 1 then
+			bounty.LastProgress = bounty.Clock
+		end
+		bounty.LastHealth = health
+		if distance < bounty.BestDistance - 1 then bounty.BestDistance = distance end
 		-- Skip an unreachable or invulnerable character instead of looping forever.
 		if bounty.Clock - bounty.Started > 90 or bounty.Clock - bounty.LastProgress > 30 then
 			bounty.Skipped[target.Character] = true; bounty.Release(); bounty.Status = "No eligible target"; return
 		end
 		bounty.Status = "Target: " .. target.DisplayName
-		if (targetRoot.Position - root.Position).Magnitude > 12 then
-			if bounty.Run then macro.Stop(); bounty.Run = nil end
+		-- Keep a cast running through small knockbacks; resume pursuit without starting another cast.
+		if distance > 12 then
+			if bounty.Run and distance > 40 then macro.Stop(); bounty.Run = nil end
 			return
 		end
 		if not macro.Running then
