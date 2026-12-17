@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.27"
+local VERSION = "v0.0.28"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -17,6 +17,11 @@ local function mount(playerGui, iconId)
 	local language = "en"
 	local translations = {
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
+		["Auto turn on PvP"]="PvPを自動有効化", ["Crosshair Editor"]="クロスヘア編集", ["Auto EZ"]="Auto EZ",
+		Length="長さ", Gap="間隔", Thickness="太さ", Red="赤", Green="緑", Blue="青", ["Opacity (%)"]="不透明度（%）", ["Center Dot"]="中央の点",
+		["Enable PvP when the disabled indicator is visible. Server cooldowns still apply."]="PvP無効の表示がある時に有効化します。サーバーのクールダウンは必要です。",
+		["Draw a custom crosshair at screen center. Right-click to edit its shape and color. This does not change Silent Aim."]="画面中央にクロスヘアを表示します。右クリックで形と色を調整できます。照準補正の動作は変更しません。",
+		["Send EZ once after a player death attributed to you. Unattributed deaths and NPCs are ignored. Chat restrictions still apply."]="自分のキルと確認できたプレイヤーの死亡時にEZを1回送信します。キル帰属不明・NPCは対象外です。チャット制限は適用されます。",
 		["Walk on Water"]="水上歩行", ["Auto Haki"]="覇気を自動使用", ["Auto Use V3"]="V3を自動使用", ["Auto Use V4"]="V4を自動使用", ["Walk Speed"]="歩行速度",
 		["Auto Haki maintains Armament Haki. V3 retries when available; V4 activates with a full race meter. Unlocks and server cooldowns still apply. Automatic abilities pause while typing or running a macro."]="武装色の覇気を維持。V3は使用可能になると再発動し、V4はゲージ満タン時に発動します。解放条件・クールダウンは必要です。文字入力中・マクロ実行中は自動発動を停止します。",
 		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water, WaterBase and Map/WaterBase-Plane oceans, and pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。Terrainの水・WaterBase・Map/WaterBase-Planeの海面に対応。飛行・自動追尾中は水上歩行を停止します。",
@@ -502,6 +507,7 @@ local function mount(playerGui, iconId)
 	local localSettings = {Fly = {Enabled = false, Speed = 60},
 		AutoFollow = {Enabled = false, Speed = 60, TargetUserId = 0},
 		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true},
+		AutoEZ = {Enabled = false},
 		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
 	-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.
@@ -704,10 +710,11 @@ local function mount(playerGui, iconId)
 			-- Utility controller: independent of combat and macro activation.
 		local utility = {Clock = 0, Last = {}, Pending = {}, Alive = true}
 		function utility.Defaults()
-			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16}
+			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16, AutoPvP = false}
 		end
 		function utility.Valid(value)
 			if type(value) ~= "table" then return false end
+			if value.AutoPvP ~= nil and type(value.AutoPvP) ~= "boolean" then return false end
 			for _, key in ipairs({"WalkOnWater", "AutoHaki", "AutoV3", "AutoV4", "WalkSpeed"}) do
 				if type(value[key]) ~= "boolean" then return false end
 			end
@@ -855,6 +862,18 @@ local function mount(playerGui, iconId)
 			utility.Speed(character, humanoid, root)
 			utility.Water(character, root)
 			if not focused or inputService:GetFocusedTextBox() or macro.Running or macro.Binding then return end
+			if state.AutoPvP then
+				local main = playerGui:FindFirstChild("Main")
+				local disabled = main and main:FindFirstChild("PvpDisabled")
+				if disabled and disabled.Visible then
+					local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+					local remote = remotes and remotes:FindFirstChild("CommF_")
+					if remote then utility.Request("AutoPvP", 5, character, function()
+						if focused and not inputService:GetFocusedTextBox() and not macro.Running and not macro.Binding
+							and disabled.Parent and disabled.Visible then remote:InvokeServer("EnablePvp") end
+					end) end
+				end
+			end
 			if not state.AutoHaki and not state.AutoV3 and not state.AutoV4 then return end
 			if utility.Value(character, "Busy") == true or (tonumber(utility.Value(character, "Stun")) or 0) > 0 then return end
 			local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
@@ -888,6 +907,109 @@ local function mount(playerGui, iconId)
 		table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(utility.Reset))
 		gui.Destroying:Connect(function() utility.Alive = false; utility.Reset() end)
 		-- End Utility controller.
+
+	-- Extras controller: custom crosshair and attributed player kills.
+	local extras = {Alive = true, Seen = {}, Clock = 0, LastChat = -10, Status = "Ready"}
+	extras.Fields = {Length = {1, 40, 1}, Gap = {0, 30, 1}, Thickness = {1, 10, 1},
+		Red = {0, 255, 5}, Green = {0, 255, 5}, Blue = {0, 255, 5}, Opacity = {0, 100, 5}}
+	function extras.Defaults()
+		return {Enabled = false, Length = 8, Gap = 4, Thickness = 2, Red = 0, Green = 255, Blue = 204, Opacity = 100, Dot = true}
+	end
+	function extras.Valid(value)
+		if type(value) ~= "table" or type(value.Enabled) ~= "boolean" or type(value.Dot) ~= "boolean" then return false end
+		for key, range in pairs(extras.Fields) do
+			local n = value[key]
+			if type(n) ~= "number" or n ~= n or n < range[1] or n > range[2] or n % 1 ~= 0 then return false end
+		end
+		return true
+	end
+	localSettings.Crosshair = extras.Defaults()
+	function extras.Draw()
+		local state = localSettings.Crosshair
+		if not state.Enabled then if extras.Overlay then extras.Overlay.Enabled = false end; return end
+		if not extras.Overlay then
+			extras.Overlay = create("ScreenGui", playerGui, {Name = "OLOCrosshair", ResetOnSpawn = false,
+				IgnoreGuiInset = true, DisplayOrder = 50, ZIndexBehavior = Enum.ZIndexBehavior.Sibling})
+			extras.Parts = {}
+			for _, name in ipairs({"Left", "Right", "Top", "Bottom", "Dot"}) do
+				extras.Parts[name] = create("Frame", extras.Overlay, {Name = name, BorderSizePixel = 0, Active = false})
+			end
+		end
+		extras.Overlay.Enabled = true
+		local l, g, t = state.Length, state.Gap, state.Thickness
+		local geometry = {Left = {-g-l, -t/2, l, t}, Right = {g, -t/2, l, t},
+			Top = {-t/2, -g-l, t, l}, Bottom = {-t/2, g, t, l}, Dot = {-t/2, -t/2, t, t}}
+		for name, part in pairs(extras.Parts) do
+			local r = geometry[name]
+			part.Position = UDim2.new(0.5, r[1], 0.5, r[2]); part.Size = UDim2.fromOffset(r[3], r[4])
+			part.BackgroundColor3 = Color3.fromRGB(state.Red, state.Green, state.Blue)
+			part.BackgroundTransparency = 1 - state.Opacity / 100
+			part.Visible = name ~= "Dot" or state.Dot
+		end
+	end
+	function extras.IsLocalKiller(humanoid, character)
+		for _, parent in ipairs({humanoid, character}) do
+			for _, name in ipairs({"creator", "Creator", "killer", "Killer"}) do
+				local tag = parent:FindFirstChild(name)
+				if tag and tag:IsA("ObjectValue") then
+					return tag.Value ~= nil and (tag.Value == players.LocalPlayer or tag.Value == players.LocalPlayer.Character)
+				end
+			end
+		end
+		return false
+	end
+	function extras.SendEZ()
+		if extras.Clock - extras.LastChat < 3 then return end
+		extras.LastChat = extras.Clock
+		task.spawn(function()
+			if not extras.Alive or not aim.alive or not localSettings.AutoEZ.Enabled then return end
+			local ok, reason = pcall(function()
+				local chat = game:GetService("TextChatService")
+				if chat.ChatVersion == Enum.ChatVersion.TextChatService then
+					local channels = chat:FindFirstChild("TextChannels")
+					local channel = channels and channels:FindFirstChild("RBXGeneral")
+					if not channel then error("Public chat channel unavailable") end
+					channel:SendAsync("EZ")
+				else
+					local events = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+					local remote = events and events:FindFirstChild("SayMessageRequest")
+					if not remote then error("Legacy chat unavailable") end
+					remote:FireServer("EZ", "All")
+				end
+			end)
+			extras.Status = ok and "Ready" or tostring(reason)
+			if not ok then warn("OLO Auto EZ: " .. tostring(reason)) end
+		end)
+	end
+	function extras.Kills()
+		if not localSettings.AutoEZ.Enabled then extras.Seen = {}; return end
+		local current = {}
+		for _, player in ipairs(players:GetPlayers()) do
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if player ~= players.LocalPlayer and humanoid then
+				local old = extras.Seen[humanoid]
+				local health = humanoid.Health
+				if old and old > 0 and health <= 0 and extras.IsLocalKiller(humanoid, character) then extras.SendEZ() end
+				current[humanoid] = health
+			end
+		end
+		extras.Seen = current
+	end
+	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+		if not extras.Alive or not aim.alive then
+			if extras.Overlay then extras.Overlay.Enabled = false end
+			extras.Seen = {}; return
+		end
+		extras.Clock += dt
+		local ok, reason = pcall(function() extras.Draw(); extras.Kills() end)
+		if not ok and extras.Error ~= tostring(reason) then extras.Error = tostring(reason); warn("OLO Extras: " .. tostring(reason)) end
+	end))
+	gui.Destroying:Connect(function()
+		extras.Alive = false; extras.Seen = {}
+		if extras.Overlay then extras.Overlay:Destroy(); extras.Overlay = nil end
+	end)
+	-- End Extras controller.
 
 	local flight, flightError
 	local followCollisions = {}
@@ -1100,8 +1222,11 @@ local function mount(playerGui, iconId)
 	layoutHUD()
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
-		local numeric = key == "Speed"
-		local maxSpeed = (group == "AutoFollow" or group == "Utility") and 400 or 300
+		local numeric = key == "Speed" or group == "Crosshair" and extras.Fields[key] ~= nil
+		local range = group == "Crosshair" and extras.Fields[key]
+		local minValue = range and range[1] or 1
+		local increment = range and range[3] or 10
+		local maxSpeed = range and range[2] or ((group == "AutoFollow" or group == "Utility") and 400 or 300)
 		local props = {Name = key, BackgroundColor3 = background, BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y)}
 		if not numeric then
@@ -1130,19 +1255,19 @@ local function mount(playerGui, iconId)
 			value.FocusLost:Connect(function()
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
-					localSettings[group][key] = math.clamp(math.floor(number + 0.5), 1, maxSpeed)
+					localSettings[group][key] = math.clamp(math.floor(number + 0.5), minValue, maxSpeed)
 				end
 				editing = false
 				-- Commit even if IsFocused still reports true during the FocusLost callback.
 				value.Text = tostring(localSettings[group][key])
 			end)
-			for index, delta in ipairs({-10, 10}) do
+			for index, delta in ipairs({-increment, increment}) do
 				local step = create("TextButton", button, {Name = delta < 0 and "Decrease" or "Increase",
 					Text = delta < 0 and "−" or "+", TextSize = 20, Font = Enum.Font.GothamBold,
 					TextColor3 = accent, BackgroundTransparency = 1, ZIndex = 2,
 					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
 				step.Activated:Connect(function()
-					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, 1, maxSpeed)
+					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, minValue, maxSpeed)
 					value.Text = tostring(localSettings[group][key])
 				end)
 			end
@@ -1152,6 +1277,8 @@ local function mount(playerGui, iconId)
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
 				if group == "AutoFollow" then flightError = nil; stopFlight() end
 				if group == "Utility" then utility.Reset() end
+				if group == "AutoEZ" then extras.Seen = {}; extras.Status = "Ready" end
+				if group == "Crosshair" then extras.Draw() end
 				if group == "HUD" then refreshHUD() end
 				sync()
 			end)
@@ -1258,6 +1385,8 @@ local function mount(playerGui, iconId)
 			if target ~= nil and (type(target) ~= "number" or target ~= target or target < 0
 				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
+		if value.AutoEZ ~= nil and (type(value.AutoEZ) ~= "table" or type(value.AutoEZ.Enabled) ~= "boolean") then return false end
+		if value.Crosshair ~= nil and not extras.Valid(value.Crosshair) then return false end
 		if value.Utility ~= nil and not utility.Valid(value.Utility) then return false end
 		if value.Macro ~= nil and not macro.Valid(value.Macro) then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
@@ -1305,6 +1434,10 @@ local function mount(playerGui, iconId)
 			if data.features then
 				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
+				if localSettings.Utility.AutoPvP == nil then localSettings.Utility.AutoPvP = false end
+				localSettings.AutoEZ = localSettings.AutoEZ or {Enabled = false}
+				localSettings.Crosshair = localSettings.Crosshair or extras.Defaults()
+				extras.Seen = {}; extras.Status = "Ready"; extras.Draw()
 				localSettings.Macro = macro.Normalize(localSettings.Macro or macro.Defaults())
 				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
 				localSettings.AutoFollow.TargetUserId = localSettings.AutoFollow.TargetUserId or 0
@@ -1432,6 +1565,12 @@ local function mount(playerGui, iconId)
 			end)
 			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
 			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
+			local ez = featureSection(page, "AutoEZSection", 4)
+			local ezButton = localOption(ez, "Auto EZ", "AutoEZ", "Enabled", 0)
+			local ezOptions = featureOptions(ez, ezButton, 46, 132, "Auto EZ")
+			label(ezOptions, "Send EZ once after a player death attributed to you. Unattributed deaths and NPCs are ignored. Chat restrictions still apply.", 0, 92, 14, muted, false)
+			local ezStatus = label(ezOptions, "Ready", 96, 32, 14, muted, false)
+			table.insert(visualControls, function() ezStatus.Text = extras.Status end)
 			local follow = featureSection(page, "AutoFollowSection", 3)
 			local followButton = localOption(follow, "Auto Follow", "AutoFollow", "Enabled", 0)
 			local followOptions = featureOptions(follow, followButton, 46, 458, "Auto Follow")
@@ -1455,6 +1594,18 @@ local function mount(playerGui, iconId)
 				section.Size = UDim2.new(1, -6, 0, 38)
 				localOption(section, item[1], "Utility", item[2], 0)
 			end
+			local pvp = featureSection(page, "AutoPvPSection", 7)
+			local pvpButton = localOption(pvp, "Auto turn on PvP", "Utility", "AutoPvP", 0)
+			local pvpOptions = featureOptions(pvp, pvpButton, 46, 70, "Auto turn on PvP")
+			label(pvpOptions, "Enable PvP when the disabled indicator is visible. Server cooldowns still apply.", 0, 70, 14, muted, false)
+			local cross = featureSection(page, "CrosshairSection", 8)
+			local crossButton = localOption(cross, "Crosshair Editor", "Crosshair", "Enabled", 0)
+			local crossOptions = featureOptions(cross, crossButton, 46, 494, "Crosshair Editor")
+			for index, item in ipairs({{"Length", "Length"}, {"Gap", "Gap"}, {"Thickness", "Thickness"},
+				{"Red", "Red"}, {"Green", "Green"}, {"Blue", "Blue"}, {"Opacity (%)", "Opacity"}, {"Center Dot", "Dot"}}) do
+				localOption(crossOptions, item[1], "Crosshair", item[2], (index - 1) * 46)
+			end
+			label(crossOptions, "Draw a custom crosshair at screen center. Right-click to edit its shape and color. This does not change Silent Aim.", 372, 110, 14, muted, false)
 			local fly = featureSection(page, "FlySection", 6)
 			local flyButton = localOption(fly, "Fly", "Fly", "Enabled", 0)
 			local flyOptions = featureOptions(fly, flyButton, 46, 148, "Fly")

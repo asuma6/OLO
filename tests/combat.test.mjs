@@ -135,6 +135,150 @@ game.GetService=function(self,name)
 end
 `;
 
+const extrasController = between(main, '-- Extras controller:', '-- End Extras controller.').replace('-- Extras controller: custom crosshair and attributed player kills.', '');
+const extrasFixture = macroFixture + `
+localSettings.AutoEZ={Enabled=false}
+local roster={players.LocalPlayer}
+players.GetPlayers=function() return roster end
+local playerGui={}
+local UDim2={new=function(...) return {...} end,fromOffset=function(...) return {...} end}
+local Color3={fromRGB=function(...) return {...} end}
+Enum.ZIndexBehavior={Sibling='Sibling'}; Enum.ChatVersion={TextChatService='TextChatService'}
+local created={}
+local function create(class,parent,props)
+ props.ClassName=class; props.Parent=parent
+ props.Destroy=function(self) self.destroyed=true end
+ table.insert(created,props); return props
+end
+local queue,messages={},{}
+local task={spawn=function(fn) table.insert(queue,fn) end}
+local function flush() local work=queue; queue={}; for _,fn in ipairs(work) do fn() end end
+local failChat=false
+local channel={SendAsync=function(_,message) if failChat then error('chat denied') end; table.insert(messages,message) end}
+local channels={FindFirstChild=function(_,name) assert(name=='RBXGeneral'); return channel end}
+local chat={ChatVersion='TextChatService',FindFirstChild=function() return channels end}
+local legacy={FireServer=function(_,text,destination) assert(destination=='All'); table.insert(messages,text) end}
+local legacyFolder={FindFirstChild=function() return legacy end}
+game.GetService=function(_,name)
+ if name=='TextChatService' then return chat end
+ if name=='ReplicatedStorage' then return {FindFirstChild=function() return legacyFolder end} end
+ error(name)
+end
+local function victim(health,killer)
+ local tag={Value=killer,IsA=function(_,class) return class=='ObjectValue' end}
+ local hum={Health=health,FindFirstChild=function(_,name) if name=='creator' and tag.Value then return tag end end}
+ local char={FindFirstChildOfClass=function() return hum end,FindFirstChild=function() end}
+ local p={Character=char}; table.insert(roster,p); return p,hum,tag
+end
+`;
+
+test('Utility: Auto PvP detects disabled indicator, throttles, and stops when enabled', async () => {
+ await checkLuau('auto-pvp', utilityFixture + `
+local disabled={Visible=true,Parent={}}
+local mainGui={FindFirstChild=function(_,name) assert(name=='PvpDisabled'); return disabled end}
+local playerGui={FindFirstChild=function(_,name) assert(name=='Main'); return mainGui end}
+remotes.CommF_.InvokeServer=function(_,command) table.insert(calls,command) end
+` + utilityController + `
+assert(localSettings.Utility.AutoPvP==false)
+localSettings.Utility.AutoPvP=true
+utility.Update(0.1); flush(); assert(#calls==1 and calls[1]=='EnablePvp')
+utility.Update(4.8); flush(); assert(#calls==1)
+utility.Update(0.3); flush(); assert(#calls==2)
+disabled.Visible=false; utility.Update(10); flush(); assert(#calls==2)
+disabled.Visible=true; utility.Update(0.1); localSettings.Utility.AutoPvP=false; flush(); assert(#calls==2)
+localSettings.Utility.AutoPvP=true; utility.Update(5); typing=true; flush(); assert(#calls==2)
+typing=false; macro.Running={}; utility.Update(5); flush(); assert(#calls==2)
+macro.Running=nil; focused=false; utility.Update(5); flush(); assert(#calls==2)
+focused=true; utility.Update(5); gui.Destroying:Fire(); flush(); assert(#calls==2)
+return true
+`);
+});
+
+test('Utility: Auto PvP accepts old settings and rejects malformed new state', async () => {
+ await checkLuau('auto-pvp-validation', utilityFixture + utilityController + `
+local old=utility.Defaults(); old.AutoPvP=nil; assert(utility.Valid(old))
+old.AutoPvP='yes'; assert(not utility.Valid(old)); old.AutoPvP=true; assert(utility.Valid(old))
+return true
+`);
+});
+
+test('Crosshair: defaults, integer limits and finite color validation', async () => {
+ await checkLuau('crosshair-validation', extrasFixture + extrasController + `
+assert(extras.Valid(localSettings.Crosshair) and not localSettings.Crosshair.Enabled)
+for key,range in pairs(extras.Fields) do
+ local state=extras.Defaults(); state[key]=range[1]; assert(extras.Valid(state))
+ state[key]=range[2]; assert(extras.Valid(state))
+ for _,bad in ipairs({range[1]-1,range[2]+1,0/0,math.huge,'5',1.5}) do state[key]=bad; assert(not extras.Valid(state)) end
+end
+local state=extras.Defaults(); state.Dot='yes'; assert(not extras.Valid(state))
+return true
+`);
+});
+
+test('Crosshair: live geometry, RGB, opacity, dot, disable and unload cleanup', async () => {
+ await checkLuau('crosshair-render', extrasFixture + extrasController + `
+extras.Draw(); assert(not extras.Overlay)
+local state=localSettings.Crosshair; state.Enabled=true; extras.Draw()
+assert(#created==6 and extras.Overlay.IgnoreGuiInset)
+assert(extras.Parts.Left.Position[2]==-12 and extras.Parts.Top.Size[2]==8)
+state.Length=20; state.Gap=0; state.Thickness=4; state.Red=123; state.Opacity=50; state.Dot=false
+extras.Draw(); assert(#created==6 and extras.Parts.Right.Position[2]==0)
+assert(extras.Parts.Left.Size[1]==20 and extras.Parts.Left.Size[2]==4)
+assert(extras.Parts.Left.BackgroundColor3[1]==123 and extras.Parts.Left.BackgroundTransparency==0.5)
+assert(not extras.Parts.Dot.Visible)
+state.Enabled=false; extras.Draw(); assert(not extras.Overlay.Enabled)
+state.Enabled=true; extras.Draw(); local overlay=extras.Overlay
+assert(overlay.Enabled); gui.Destroying:Fire(); assert(overlay.destroyed and not extras.Alive)
+return true
+`);
+});
+
+test('Auto EZ: only attributed player kills send once; self, NPC and other kills ignored', async () => {
+ await checkLuau('auto-ez-attribution', extrasFixture + extrasController + `
+local _,hum,tag=victim(100,players.LocalPlayer)
+local _,other=victim(100,{})
+local _,unattributed=victim(100,nil)
+local _,alreadyDead=victim(0,players.LocalPlayer)
+localSettings.AutoEZ.Enabled=true; extras.Kills()
+hum.Health=0; other.Health=0; unattributed.Health=0
+extras.Kills(); extras.Kills(); flush(); assert(#messages==1 and messages[1]=='EZ')
+extras.Clock=4; extras.Kills(); flush(); assert(#messages==1)
+-- Empty ObjectValue tags during a local respawn are never attribution.
+local emptyTag={Value=nil,IsA=function() return true end}
+local emptyHum={FindFirstChild=function() return emptyTag end}
+local emptyChar={FindFirstChild=function() end}
+players.LocalPlayer.Character=nil
+assert(not extras.IsLocalKiller(emptyHum,emptyChar))
+extras.Kills(); flush(); assert(#messages==1)
+return true
+`);
+});
+
+test('Auto EZ: respawns and joins rearm detection without replaying old deaths', async () => {
+ await checkLuau('auto-ez-respawn', extrasFixture + extrasController + `
+localSettings.AutoEZ.Enabled=true
+local p,hum=victim(100,players.LocalPlayer); extras.Kills(); hum.Health=0; extras.Kills(); flush()
+assert(#messages==1)
+extras.Clock=4
+local newPlayer,newHum=victim(100,players.LocalPlayer); p.Character=newPlayer.Character; roster={players.LocalPlayer,p}
+extras.Kills(); newHum.Health=0; extras.Kills(); flush(); assert(#messages==2)
+roster={players.LocalPlayer}; extras.Kills(); assert(not next(extras.Seen))
+return true
+`);
+});
+
+test('Auto EZ: modern and legacy chat, rate limit, failures and queued cancellation', async () => {
+ await checkLuau('auto-ez-chat', extrasFixture + extrasController + `
+localSettings.AutoEZ.Enabled=true; extras.SendEZ(); extras.SendEZ(); flush(); assert(#messages==1)
+extras.Clock=4; chat.ChatVersion='LegacyChatService'; extras.SendEZ(); flush(); assert(#messages==2)
+chat.ChatVersion='TextChatService'; failChat=true; extras.Clock=8; extras.SendEZ(); flush()
+assert(#messages==2 and extras.Status~='Ready')
+failChat=false; extras.Clock=12; extras.SendEZ(); localSettings.AutoEZ.Enabled=false; flush(); assert(#messages==2)
+localSettings.AutoEZ.Enabled=true; extras.Clock=16; extras.SendEZ(); gui.Destroying:Fire(); flush(); assert(#messages==2)
+return true
+`);
+});
+
 test('Utility: defaults, finite speed limits and strict option validation', async () => {
  await checkLuau('utility', utilityFixture + utilityController + `
 assert(utility.Valid(localSettings.Utility) and localSettings.Utility.Speed==16)
@@ -1173,6 +1317,29 @@ flyButton.Activated:Fire(); render:Fire(1/60)
 local firstChar,firstRoot,firstHum=character(); player.Character=firstChar
 local utilityPage=body:FindFirstChild('Utility')
 assert(utilityPage and tabs:FindFirstChild('Utility'))
+local pvpButton=utilityPage:FindFirstChild('AutoPvPSection'):FindFirstChild('AutoPvP')
+assert(pvpButton and pvpButton:FindFirstChild('Label').Text=='Auto turn on PvP')
+local crossSection=utilityPage:FindFirstChild('CrosshairSection')
+local crossButton=crossSection:FindFirstChild('Enabled')
+local crossOptions=crossSection:FindFirstChild('FeatureOptions')
+assert(not crossOptions.Visible); crossButton.MouseButton2Click:Fire(); assert(crossOptions.Visible)
+for _,key in ipairs({'Length','Gap','Thickness','Red','Green','Blue','Opacity'}) do
+ local row=crossOptions:FindFirstChild(key); assert(row.ClassName=='Frame' and row:FindFirstChild('Value').TextEditable)
+end
+local gapRow=crossOptions:FindFirstChild('Gap'); local gapValue=gapRow:FindFirstChild('Value')
+gapValue.Text='-2'; gapValue.FocusLost:Fire(); assert(gapValue.Text=='0')
+gapRow:FindFirstChild('Increase').Activated:Fire(); assert(gapValue.Text=='1')
+local redValue=crossOptions:FindFirstChild('Red'):FindFirstChild('Value')
+redValue.Text='999'; redValue.FocusLost:Fire(); assert(redValue.Text=='255')
+local lengthValue=crossOptions:FindFirstChild('Length'):FindFirstChild('Value')
+lengthValue.Text='17'; lengthValue.FocusLost:Fire()
+crossButton.Activated:Fire(); render:Fire(0)
+local crossOverlay=playerGui:FindFirstChild('OLOCrosshair')
+assert(crossOverlay and crossOverlay.Enabled and crossOverlay:FindFirstChild('Left').Size.X.Offset==17)
+crossOptions:FindFirstChild('Dot').Activated:Fire(); assert(not crossOverlay:FindFirstChild('Dot').Visible)
+crossButton.Activated:Fire(); assert(not crossOverlay.Enabled)
+local ezButton=body:FindFirstChild('Combat'):FindFirstChild('AutoEZSection'):FindFirstChild('Enabled')
+assert(ezButton and ezButton:FindFirstChild('Label').Text=='Auto EZ' and requests==0)
 for _,name in ipairs({'WalkOnWater','AutoHaki','AutoV3','AutoV4'}) do
  local section=utilityPage:FindFirstChild(name..'Section'); assert(section and section:FindFirstChild(name))
 end
@@ -1578,6 +1745,26 @@ encodedValues[tonumber(languageText)].language='invalid'; Config.ESP.MaxDistance
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 encodedValues[tonumber(languageText)].language='en'; loadConfig.Activated:Fire()
 assert(Config.ESP.MaxDistance==3250)
+-- New feature settings round-trip and malformed loads are atomic.
+pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire(); saveConfig.Activated:Fire()
+local extraText=shared.__OLOConfigs['OLO-config-12345.json']
+local extraSaved=encodedValues[tonumber(extraText)]
+assert(extraSaved.features.Utility.AutoPvP and extraSaved.features.AutoEZ.Enabled)
+assert(extraSaved.features.Crosshair.Enabled and extraSaved.features.Crosshair.Length==17 and not extraSaved.features.Crosshair.Dot)
+pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire()
+loadConfig.Activated:Fire(); render:Fire(0); assert(crossOverlay.Enabled and lengthValue.Text=='17')
+for _,bad in ipairs({-1,0/0,math.huge,'10'}) do
+ extraSaved.features.Crosshair.Length=bad; Config.ESP.MaxDistance=500
+ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+end
+extraSaved.features.Crosshair.Length=17; extraSaved.features.AutoEZ.Enabled='yes'
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+extraSaved.features.AutoEZ=nil; extraSaved.features.Crosshair=nil; extraSaved.features.Utility.AutoPvP=nil
+loadConfig.Activated:Fire(); render:Fire(0)
+assert(not crossOverlay.Enabled and lengthValue.Text=='8')
+saveConfig.Activated:Fire()
+local legacyNew=encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])]
+assert(not legacyNew.features.Utility.AutoPvP and not legacyNew.features.AutoEZ.Enabled and not legacyNew.features.Crosshair.Enabled)
 -- Utility settings round-trip and legacy files acquire disabled defaults.
 walkToggle.Activated:Fire(); saveConfig.Activated:Fire()
 local utilityText=shared.__OLOConfigs['OLO-config-12345.json']
