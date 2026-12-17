@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.26"
+local VERSION = "v0.0.27"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -106,8 +106,6 @@ local function mount(playerGui, iconId)
 		if name then return "ようこそ、" .. name end
 		local days = text:match("^Account age: (%d+) days$")
 		if days then return "アカウント経過日数: " .. days .. "日" end
-		local membership = text:match("^Membership: (.*)$")
-		if membership then return "メンバーシップ: " .. (membership == "Premium" and "プレミアム" or "標準") end
 		local count = text:match("^Players %((%d+)%)")
 		if count then return "プレイヤー（" .. count .. "）" .. text:sub(#("Players (" .. count .. ")") + 1) end
 		local target, distance, suffix = text:match("^FOCUS: (.*) %((%d+)m%)(.*)$")
@@ -135,7 +133,7 @@ local function mount(playerGui, iconId)
 		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
 			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
 			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Auto Follow"]="自動追尾",
-			Weapon="武器", Bind="開始キー", File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
+			Weapon="武器", Bind="開始キー", File="ファイル", ["Session time"]="セッション時間", Level="レベル", Race="種族", Money="所持金", Fragments="フラグメント", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
 		if key and fields[key] then
 			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
 			return fields[key] .. ": " .. (raw and value or translate(value))
@@ -717,10 +715,41 @@ local function mount(playerGui, iconId)
 		end
 		localSettings.Utility = utility.Defaults()
 		function utility.RestoreSpeed()
+			if utility.SpeedConnection then utility.SpeedConnection:Disconnect(); utility.SpeedConnection = nil end
 			if utility.Humanoid and utility.Humanoid.Parent and utility.Humanoid.WalkSpeed == utility.AppliedSpeed then
 				utility.Humanoid.WalkSpeed = utility.OriginalSpeed
 			end
 			utility.Humanoid, utility.OriginalSpeed, utility.AppliedSpeed = nil, nil, nil
+		end
+		function utility.Speed(character, humanoid, root)
+			local state = localSettings.Utility
+			if utility.Humanoid ~= humanoid or not state.WalkSpeed then utility.RestoreSpeed() end
+			if not state.WalkSpeed then return end
+			if not utility.Humanoid then
+				utility.Humanoid, utility.OriginalSpeed = humanoid, humanoid.WalkSpeed
+				utility.SpeedConnection = humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+					if utility.ApplyingSpeed or not utility.Alive or not localSettings.Utility.WalkSpeed then return end
+					if humanoid.WalkSpeed ~= utility.AppliedSpeed then utility.OriginalSpeed = humanoid.WalkSpeed end
+					utility.ApplyingSpeed = true
+					utility.AppliedSpeed = localSettings.Utility.Speed
+					humanoid.WalkSpeed = utility.AppliedSpeed
+					utility.ApplyingSpeed = false
+				end)
+			end
+			if humanoid.WalkSpeed ~= utility.AppliedSpeed then utility.OriginalSpeed = humanoid.WalkSpeed end
+			utility.ApplyingSpeed = true
+			utility.AppliedSpeed = state.Speed; humanoid.WalkSpeed = state.Speed
+			utility.ApplyingSpeed = false
+			-- Blox Fruits can control locomotion separately from Humanoid.WalkSpeed.
+			-- Restrict velocity correction to grounded walking; never replace vertical velocity.
+			if not focused or inputService:GetFocusedTextBox() or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled
+				or humanoid.Sit or humanoid.PlatformStand or humanoid.FloorMaterial == Enum.Material.Air
+				or utility.Value(character, "Busy") == true or (tonumber(utility.Value(character, "Stun")) or 0) > 0 then return end
+			local direction = humanoid.MoveDirection
+			if direction and direction.Magnitude > 0 then
+				local velocity = root.AssemblyLinearVelocity
+				root.AssemblyLinearVelocity = Vector3.new(direction.X * state.Speed, velocity.Y, direction.Z * state.Speed)
+			end
 		end
 		function utility.ClearWater()
 			if utility.Platform then utility.Platform:Destroy(); utility.Platform = nil end
@@ -823,12 +852,7 @@ local function mount(playerGui, iconId)
 			local root = character and character:FindFirstChild("HumanoidRootPart")
 			if not utility.Alive or not aim.alive or not humanoid or humanoid.Health <= 0 or not root then utility.Reset(); return end
 			local state = localSettings.Utility
-			if utility.Humanoid ~= humanoid or not state.WalkSpeed then utility.RestoreSpeed() end
-			if state.WalkSpeed then
-				if not utility.Humanoid then utility.Humanoid = humanoid; utility.OriginalSpeed = humanoid.WalkSpeed
-				elseif humanoid.WalkSpeed ~= utility.AppliedSpeed then utility.OriginalSpeed = humanoid.WalkSpeed end
-				humanoid.WalkSpeed = state.Speed; utility.AppliedSpeed = state.Speed
-			end
+			utility.Speed(character, humanoid, root)
 			utility.Water(character, root)
 			if not focused or inputService:GetFocusedTextBox() or macro.Running or macro.Binding then return end
 			if not state.AutoHaki and not state.AutoV3 and not state.AutoV4 then return end
@@ -1299,12 +1323,43 @@ local function mount(playerGui, iconId)
 		return ok, tostring(message)
 	end
 
+	-- Home statistics: read replicated values again so late Data and race changes are reflected.
+	local homeStats = {}
+	function homeStats.Read(player, elapsed)
+		local data = player:FindFirstChild("Data")
+		local result = {}
+		for _, key in ipairs({"Level", "Race", "Beli", "Fragments"}) do
+			local node = data and data:FindFirstChild(key)
+			local value = node and node.Value
+			result[key] = (type(value) == "number" or type(value) == "string") and tostring(value) or "unavailable"
+		end
+		local seconds = math.max(0, math.floor(elapsed))
+		result.Session = string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+		return result
+	end
+	-- End Home statistics.
 	local function buildHome(page)
 		label(page, "Welcome, " .. localPlayer.DisplayName, 4, 36, 24, white, true)
 		label(page, "@" .. localPlayer.Name, 44, 28, 17, accent, false)
-		label(page, "User ID: " .. tostring(localPlayer.UserId), 80, 28, 16, muted, false)
-		label(page, "Account age: " .. tostring(localPlayer.AccountAge) .. " days", 112, 28, 16, muted, false)
-		label(page, "Membership: " .. (localPlayer.MembershipType == Enum.MembershipType.Premium and "Premium" or "Standard"), 144, 28, 16, muted, false)
+		label(page, "Account age: " .. tostring(localPlayer.AccountAge) .. " days", 80, 28, 16, muted, false)
+		local stats = create("Frame", page, {Name = "SessionStats", BackgroundTransparency = 1,
+			Position = UDim2.new(0.5, 12, 0, 80), Size = UDim2.new(0.5, -12, 0, 300)})
+		local rows = {}
+		local specs = {{"Session", "Session time"}, {"Level", "Level"}, {"Race", "Race"}, {"Beli", "Money"}, {"Fragments", "Fragments"}}
+		for index, spec in ipairs(specs) do
+			local row = label(stats, "", (index - 1) * 56, 48, 17, white, false)
+			row.Name = spec[1]; rows[spec[1]] = row
+		end
+		local function refreshStats()
+			local values = homeStats.Read(localPlayer, time())
+			for _, spec in ipairs(specs) do rows[spec[1]].Text = spec[2] .. ": " .. values[spec[1]] end
+		end
+		refreshStats()
+		local lastStatsSecond = -1
+		table.insert(visualControls, function()
+			local second = math.floor(time())
+			if second ~= lastStatsSecond then lastStatsSecond = second; refreshStats() end
+		end)
 		local portrait = create("ImageLabel", page, {Name = "AvatarPreview", Image = "",
 			Position = UDim2.fromOffset(0, 188), Size = UDim2.fromOffset(240, 240),
 			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit})

@@ -22,8 +22,8 @@ const { LuauState } = await import(pathToFileURL(modulePath).href);
 const macroFixture = `
 local function signal()
  local callbacks={}
- return {Connect=function(_,fn) table.insert(callbacks,fn); return {Disconnect=function() end} end,
- Fire=function(_,...) for _,fn in ipairs(callbacks) do fn(...) end end}
+ return {Connect=function(_,fn) local slot={fn=fn}; table.insert(callbacks,slot); return {Disconnect=function() slot.fn=nil end} end,
+ Fire=function(_,...) for _,slot in ipairs(callbacks) do if slot.fn then slot.fn(...) end end end}
 end
 local Enum={KeyCode=setmetatable({},{__index=function(_,key) if key=='InvalidKey' then error('invalid enum') end; return key end}),UserInputType={Keyboard='Keyboard'}}
 local focused,typing=true,false
@@ -87,6 +87,8 @@ character.FindFirstChild=function(self,name)
  return findChild(self,name)
 end
 humanoid.Parent=character; humanoid.WalkSpeed=24
+local speedChanged=signal()
+humanoid.GetPropertyChangedSignal=function(_,name) assert(name=='WalkSpeed'); return speedChanged end
 Enum.HumanoidStateType={Swimming="Swimming",GettingUp="GettingUp"}
 local swimmingEnabled,humanoidState=true,"Running"
 humanoid.GetStateEnabled=function() return swimmingEnabled end
@@ -107,7 +109,7 @@ local function ocean()
  PointToWorldSpace=function(_,p) return Vector3.new(p.X,p.Y-40,p.Z) end}}
 end
 local RaycastParams={new=function() return {} end}
-Enum.Material={Water='Water'}; Enum.RaycastFilterType={Exclude='Exclude'}
+Enum.Material={Water='Water',Air='Air'}; Enum.RaycastFilterType={Exclude='Exclude'}
 local Instance={new=function()
  return {Destroy=function(self) self.destroyed=true end}
 end}
@@ -157,6 +159,45 @@ state.WalkSpeed=true; utility.Update(0.1); humanoid.Health=0; utility.Update(0.1
 humanoid.Health=100; utility.Update(0.1); assert(humanoid.WalkSpeed==400)
 players.LocalPlayer.CharacterRemoving:Fire(); assert(humanoid.WalkSpeed==32)
 utility.Update(0.1); gui.Destroying:Fire(); assert(humanoid.WalkSpeed==32 and not utility.Alive)
+return true
+`);
+});
+
+test('Utility: immediate speed resets and listener cleanup', async () => {
+ await checkLuau('utility-speed-reset', utilityFixture + utilityController + `
+local speed=humanoid.WalkSpeed; humanoid.WalkSpeed=nil
+setmetatable(humanoid,{__index=function(_,key) if key=='WalkSpeed' then return speed end end,
+ __newindex=function(self,key,value) if key=='WalkSpeed' then speed=value; speedChanged:Fire() else rawset(self,key,value) end end})
+local state=localSettings.Utility; state.WalkSpeed=true; state.Speed=100; utility.Update(0.1)
+humanoid.WalkSpeed=16; assert(humanoid.WalkSpeed==100 and utility.OriginalSpeed==16)
+state.Speed=400; utility.Update(0.1); assert(humanoid.WalkSpeed==400)
+state.WalkSpeed=false; utility.Update(0.1); assert(humanoid.WalkSpeed==16 and not utility.SpeedConnection)
+humanoid.WalkSpeed=20; assert(humanoid.WalkSpeed==20)
+state.WalkSpeed=true; utility.Update(0.1); players.LocalPlayer.CharacterRemoving:Fire()
+assert(humanoid.WalkSpeed==20 and not utility.SpeedConnection)
+humanoid.WalkSpeed=24; assert(humanoid.WalkSpeed==24)
+return true
+`);
+});
+
+test('Utility: grounded speed preserves vertical motion and respects movement conflicts', async () => {
+ await checkLuau('utility-speed-motion', utilityFixture + utilityController + `
+local state=localSettings.Utility; state.WalkSpeed=true; state.Speed=100
+humanoid.MoveDirection={X=0.6,Z=0.8,Magnitude=1}; humanoid.FloorMaterial='Ground'
+root.AssemblyLinearVelocity=Vector3.new(1,7,2); utility.Update(0.1)
+assert(root.AssemblyLinearVelocity.X==60 and root.AssemblyLinearVelocity.Z==80 and root.AssemblyLinearVelocity.Y==7)
+local function unchanged() local before=root.AssemblyLinearVelocity; utility.Update(0.1); assert(root.AssemblyLinearVelocity==before) end
+busyValue=true; unchanged(); busyValue=false
+stunValue=1; unchanged(); stunValue=0
+humanoid.FloorMaterial='Air'; unchanged(); humanoid.FloorMaterial='Ground'
+humanoid.Sit=true; unchanged(); humanoid.Sit=false
+humanoid.PlatformStand=true; unchanged(); humanoid.PlatformStand=false
+localSettings.Fly.Enabled=true; unchanged(); localSettings.Fly.Enabled=false
+localSettings.AutoFollow.Enabled=true; unchanged(); localSettings.AutoFollow.Enabled=false
+typing=true; unchanged(); typing=false
+focused=false; unchanged(); focused=true
+humanoid.MoveDirection={Magnitude=0}; unchanged()
+state.WalkSpeed=false; unchanged()
 return true
 `);
 });
@@ -975,6 +1016,8 @@ local Instance={new=function(class)
  table.insert(nodes,n)
  return n
 end}
+local sessionTime=0
+local function time() return sessionTime end
 local playerGui=Instance.new('PlayerGui')
 playerGui.Name='PlayerGui'
 local player=Instance.new('Player'); playerGui.Parent=player
@@ -1084,6 +1127,24 @@ assert(panel.Size[2]==900 and panel.Size[4]==680)
 assert(tabs:FindFirstChild('Home').Text=='Home' and tabs:FindFirstChild('Settings').Text=='Settings')
 local home=body:FindFirstChild('Home')
 assert(home:FindFirstChild('AvatarPreview').ClassName=='ImageLabel')
+local stats=home:FindFirstChild('SessionStats')
+assert(stats.Position.X.Scale==0.5 and stats.Size.X.Scale==0.5)
+assert(stats:FindFirstChild('Session').Text=='Session time: 00:00:00')
+assert(stats:FindFirstChild('Level').Text=='Level: unavailable')
+for _,node in ipairs(home:GetDescendants()) do
+ if node.ClassName=='TextLabel' then assert(not string.find(node.Text,'User ID:',1,true) and not string.find(node.Text,'Membership:',1,true)) end
+end
+local data=Instance.new('Folder'); data.Name='Data'; data.Parent=player
+for key,value in pairs({Level=2700,Race='Human',Beli=123456,Fragments=789}) do
+ local node=Instance.new(type(value)=='string' and 'StringValue' or 'IntValue'); node.Name=key; node.Value=value; node.Parent=data
+end
+sessionTime=3661; render:Fire(1/60)
+assert(stats:FindFirstChild('Session').Text=='Session time: 01:01:01')
+assert(stats:FindFirstChild('Level').Text=='Level: 2700' and stats:FindFirstChild('Race').Text=='Race: Human')
+assert(stats:FindFirstChild('Beli').Text=='Money: 123456' and stats:FindFirstChild('Fragments').Text=='Fragments: 789')
+data:FindFirstChild('Race').Value='Shark'; data:FindFirstChild('Beli').Value=42
+sessionTime=3662; render:Fire(1/60)
+assert(stats:FindFirstChild('Race').Text=='Race: Shark' and stats:FindFirstChild('Beli').Text=='Money: 42')
 assert(home:FindFirstChild('AvatarStatus').Text=='Loading headshot...')
 pendingTasks[1]()
 assert(home:FindFirstChild('AvatarPreview').Image=='rbxthumb://test-headshot')
@@ -1351,6 +1412,7 @@ local configPage=body:FindFirstChild('Settings')
 local languageButton=configPage:FindFirstChild('Language')
 languageButton.Activated:Fire(); render:Fire(1/60)
 assert(languageButton.Text=='言語: 日本語' and tabs:FindFirstChild('Home').Text=='ホーム')
+assert(stats:FindFirstChild('Race').Text=='種族: Shark' and stats:FindFirstChild('Beli').Text=='所持金: 42')
 assert(runtimeCaption.Text=='固定する対象' and runtimeValue.Text=='常時' and Config.Silent.Mode=='Always')
 assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
 assert(followOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
