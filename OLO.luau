@@ -610,15 +610,24 @@ local function mount(playerGui, iconId)
 		macro.Status = "Running"
 		macro.Running = {Slot = index, Time = 0, Next = 1, Steps = steps}
 	end
-	function macro.SkillBusy(character, humanoid)
+	function macro.Tracks(humanoid)
+		local ok, tracks = pcall(function()
+			local animator = humanoid:FindFirstChildOfClass("Animator")
+			return animator and animator:GetPlayingAnimationTracks() or {}
+		end)
+		return ok and tracks or {}
+	end
+	function macro.SkillBusy(character, humanoid, active)
 		local busy = character:FindFirstChild("Busy")
 		local stun = character:FindFirstChild("Stun")
 		if busy and busy:IsA("BoolValue") and busy.Value then return true end
 		if stun and stun:IsA("NumberValue") and stun.Value > 0 then return true end
-		local animator = humanoid:FindFirstChildOfClass("Animator")
-		if animator then
-			for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-				if track.IsPlaying and track.Priority.Value >= Enum.AnimationPriority.Action.Value then return true end
+		-- Only new, finite action tracks belong to this cast. Equipment/idle loops
+		-- and tracks already playing before key-down must not prevent a macro.
+		if active then
+			for _, track in ipairs(macro.Tracks(humanoid)) do
+				if not active.PreviousTracks[track] and not track.Looped and track.IsPlaying
+					and track.Priority.Value >= Enum.AnimationPriority.Action.Value then return true end
 			end
 		end
 		return false
@@ -635,8 +644,8 @@ local function mount(playerGui, iconId)
 		end
 		local running = macro.Running
 		running.Time += dt
-		local busy = macro.SkillBusy(character, humanoid)
 		local active = running.Active
+		local busy = macro.SkillBusy(character, humanoid, active)
 		if active then
 			if not active.Released then
 				-- Measure Hold from the actual key-down, not the scheduled timestamp.
@@ -659,9 +668,11 @@ local function mount(playerGui, iconId)
 		local step = running.Steps[running.Next]
 		if busy or step.At > running.Time then return end
 		if not macro.Equip(step.Category) then macro.Stop(); return end
+		local previousTracks = {}
+		for _, track in ipairs(macro.Tracks(humanoid)) do previousTracks[track] = true end
 		macro.Held[step.Key] = true
 		if not macro.Send(step.Key, true) then macro.Stop(); return end
-		running.Active = {Step = step, Started = running.Time}
+		running.Active = {Step = step, Started = running.Time, PreviousTracks = previousTracks}
 		running.Next += 1
 	end
 	table.insert(aimConnections, runService.RenderStepped:Connect(macro.Update))

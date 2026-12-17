@@ -240,6 +240,37 @@ return true
 `);
 });
 
+test("Macro: pre-existing action tracks and new looping equipment tracks do not block casts", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0
+local idle={IsPlaying=true,Priority={Value=2},Looped=false}
+tracks={idle}
+macro.Start(1); macro.Update(0); assert(#events==1 and macro.Held.Z)
+tracks={idle,{IsPlaying=true,Priority={Value=4},Looped=true}}
+macro.Update(0.04); macro.Update(0.2)
+assert(#events==3 and macro.Held.X)
+macro.Update(0.04); macro.Update(0.2)
+assert(not macro.Running and #events==4 and not next(macro.Held))
+return true
+`);
+});
+
+test("Macro: unavailable animation inspection cannot strand a held key", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Mode='Hold'; z.Duration=0.5
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0
+macro.Start(1); macro.Update(0); assert(macro.Held.Z)
+humanoid.FindFirstChildOfClass=function() error('animator unavailable') end
+macro.Update(0.5); assert(not next(macro.Held) and #events==2)
+macro.Update(0.2); assert(macro.Held.X and #events==3)
+macro.Update(0.04); macro.Update(0.2); assert(not macro.Running and not next(macro.Held))
+return true
+`);
+});
+
 test("Macro: frame stalls cannot collapse Hold or send several key-downs together", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
