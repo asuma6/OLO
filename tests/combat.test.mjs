@@ -75,7 +75,8 @@ local macro={}
 localSettings.Fly={Enabled=false}; localSettings.AutoFollow={Enabled=false}
 local vectorMeta={__add=function(a,b) return {X=a.X+b.X,Y=a.Y+b.Y,Z=a.Z+b.Z} end}
 local Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end}
-local root={Position=Vector3.new(4,3,8)}
+local root={Position=Vector3.new(4,3,8),Size=Vector3.new(2,2,1),CFrame=Vector3.new(4,-8,8)}
+humanoid.HipHeight=2
 local attrs={RaceEnergy=0,RaceTransformed=false}
 character.GetAttribute=function(_,name) return attrs[name] end
 local findChild=character.FindFirstChild
@@ -86,8 +87,15 @@ character.FindFirstChild=function(self,name)
  return findChild(self,name)
 end
 humanoid.Parent=character; humanoid.WalkSpeed=24
+Enum.HumanoidStateType={Swimming="Swimming",GettingUp="GettingUp"}
+local swimmingEnabled,humanoidState=true,"Running"
+humanoid.GetStateEnabled=function() return swimmingEnabled end
+humanoid.SetStateEnabled=function(_,state,value) assert(state=="Swimming"); swimmingEnabled=value end
+humanoid.GetState=function() return humanoidState end
+humanoid.ChangeState=function(_,state) humanoidState=state end
 local waterHit=nil
-local workspace={Raycast=function(_,origin,direction,params)
+local waterBase=nil
+local workspace={FindFirstChild=function(_,name) assert(name=="WaterBase"); return waterBase end, Raycast=function(_,origin,direction,params)
  assert(not params.IgnoreWater and params.FilterDescendantsInstances[1]==character)
  return waterHit
 end}
@@ -160,6 +168,47 @@ waterHit.Material='Water'; utility.Update(0.1); localSettings.Fly.Enabled=true; 
 localSettings.Fly.Enabled=false; localSettings.AutoFollow.Enabled=true; utility.Update(0.1); assert(not utility.Platform)
 localSettings.AutoFollow.Enabled=false; utility.Update(0.1); assert(utility.Platform)
 localSettings.Utility.WalkOnWater=false; utility.Update(0.1); assert(not utility.Platform)
+return true
+`);
+});
+
+test('Utility: WaterBase ocean works without a terrain ray hit and respects its bounds', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.WalkOnWater=true
+waterBase={Parent=workspace,Size=Vector3.new(100,2,100),IsA=function(_,class) return class=='BasePart' end,
+ CFrame={PointToObjectSpace=function(_,point) return point end,PointToWorldSpace=function(_,point) return point end}}
+utility.Update(0.1); assert(utility.Platform and utility.Platform.Position.Y==0.5)
+assert(not swimmingEnabled)
+root.Position=Vector3.new(60,3,8); utility.Update(0.1); assert(not utility.Platform and swimmingEnabled)
+root.Position=Vector3.new(4,3,8); waterHit={Material='Ground',Position={Y=2}}
+utility.Update(0.1); assert(not utility.Platform)
+waterHit=nil; utility.Update(0.1); assert(utility.Platform)
+waterBase.Parent=nil; waterBase=nil; utility.Update(0.1); assert(not utility.Platform and swimmingEnabled)
+return true
+`);
+});
+
+test('Utility: water walking exits swimming and restores original state on disable and respawn', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.WalkOnWater=true
+root.Position=Vector3.new(4,-8,8); humanoidState='Swimming'
+waterHit={Material='Water',Position={Y=0}}
+utility.Update(0.1); assert(utility.Platform and not swimmingEnabled and humanoidState=='GettingUp')
+assert(root.CFrame.Y==3)
+localSettings.Utility.WalkOnWater=false; utility.Update(0.1); assert(swimmingEnabled and not utility.Platform)
+swimmingEnabled=false; localSettings.Utility.WalkOnWater=true; utility.Update(0.1)
+players.LocalPlayer.CharacterRemoving:Fire(); assert(not swimmingEnabled and not utility.Platform)
+swimmingEnabled=true; utility.Update(0.1); gui.Destroying:Fire(); assert(swimmingEnabled and not utility.Platform)
+return true
+`);
+});
+
+test('Utility: water platforms stay near the surface rather than catching high falls', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.WalkOnWater=true; waterHit={Material='Water',Position={Y=0}}
+root.Position=Vector3.new(4,100,8); utility.Update(0.1); assert(not utility.Platform)
+root.Position=Vector3.new(4,3,8); utility.Update(0.1); assert(utility.Platform)
+root.Position=Vector3.new(4,-80,8); utility.Update(0.1); assert(not utility.Platform and swimmingEnabled)
 return true
 `);
 });
@@ -965,7 +1014,8 @@ pendingTasks[1]()
 assert(home:FindFirstChild('AvatarPreview').Image=='rbxthumb://test-headshot')
 assert(home:FindFirstChild('AvatarStatus').Text=='' and not home:FindFirstChild('AvatarStatus').Visible)
 assert(requests==0 and not Config.ESP.Enabled and not Config.Silent.Enabled)
-local flySection=body:FindFirstChild('Combat'):FindFirstChild('FlySection')
+assert(not body:FindFirstChild('Combat'):FindFirstChild('FlySection'))
+local flySection=body:FindFirstChild('Utility'):FindFirstChild('FlySection')
 local flyButton=flySection:FindFirstChild('Enabled')
 local flyOptions=flySection:FindFirstChild('FeatureOptions')
 assert(not flyOptions.Visible and flyButton:FindFirstChild('OptionsArrow').Text=='▶')

@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.24"
+local VERSION = "v0.0.25"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -19,7 +19,7 @@ local function mount(playerGui, iconId)
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
 		["Walk on Water"]="水上歩行", ["Auto Haki"]="覇気を自動使用", ["Auto Use V3"]="V3を自動使用", ["Auto Use V4"]="V4を自動使用", ["Walk Speed"]="歩行速度",
 		["Auto Haki maintains Armament Haki. V3 retries when available; V4 activates with a full race meter. Unlocks and server cooldowns still apply. Automatic abilities pause while typing or running a macro."]="武装色の覇気を維持。V3は使用可能になると再発動し、V4はゲージ満タン時に発動します。解放条件・クールダウンは必要です。文字入力中・マクロ実行中は自動発動を停止します。",
-		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。飛行・自動追尾中は水上歩行を停止します。",
+		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water and WaterBase ocean surfaces, and pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。Terrainの水・WaterBaseの海面に対応。飛行・自動追尾中は水上歩行を停止します。",
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
 		["Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled."]="各スロットは10枠です。キーをクリックしてZ/X/C/V/Fを選べます。6〜10枠は初期状態ではOFFです。",
 		["Key already held"]="同じキーの保持時間が重複しています",
@@ -724,6 +724,10 @@ local function mount(playerGui, iconId)
 		end
 		function utility.ClearWater()
 			if utility.Platform then utility.Platform:Destroy(); utility.Platform = nil end
+			if utility.Swimmer and utility.Swimmer.Parent then
+				utility.Swimmer:SetStateEnabled(Enum.HumanoidStateType.Swimming, utility.SwimmingEnabled)
+			end
+			utility.Swimmer, utility.SwimmingEnabled = nil, nil
 		end
 		function utility.Reset()
 			utility.RestoreSpeed(); utility.ClearWater()
@@ -741,15 +745,42 @@ local function mount(playerGui, iconId)
 			params.FilterType = Enum.RaycastFilterType.Exclude
 			params.FilterDescendantsInstances = {character, utility.Platform}
 			params.IgnoreWater = false
-			local hit = workspace:Raycast(root.Position + Vector3.new(0, 3, 0), Vector3.new(0, -12, 0), params)
-			if not hit or hit.Material ~= Enum.Material.Water then utility.ClearWater(); return end
+			-- Cast from above the surface, including when the character is already swimming.
+			local hit = workspace:Raycast(root.Position + Vector3.new(0, 64, 0), Vector3.new(0, -256, 0), params)
+			local surface = hit and hit.Material == Enum.Material.Water and hit.Position.Y
+			-- Blox Fruits oceans can be a non-queryable WaterBase, not Terrain water.
+			local water = utility.WaterBase
+			if not water or not water.Parent then
+				water = workspace:FindFirstChild("WaterBase", true); utility.WaterBase = water
+			end
+			if not surface and water and water:IsA("BasePart") then
+				local point = water.CFrame:PointToObjectSpace(root.Position)
+				if math.abs(point.X) <= water.Size.X / 2 and math.abs(point.Z) <= water.Size.Z / 2 then
+					local top = water.CFrame:PointToWorldSpace(Vector3.new(point.X, water.Size.Y / 2, point.Z)).Y
+					-- Never place the ocean platform through an island or other solid ground.
+					if not hit or hit.Position.Y <= top then surface = top end
+				end
+			end
+			if not surface or root.Position.Y - surface > 32 or surface - root.Position.Y > 60 then utility.ClearWater(); return end
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			if utility.Swimmer ~= humanoid then
+				utility.ClearWater()
+				utility.Swimmer = humanoid
+				utility.SwimmingEnabled = humanoid:GetStateEnabled(Enum.HumanoidStateType.Swimming)
+			end
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
+			if humanoid:GetState() == Enum.HumanoidStateType.Swimming then
+				local lift = math.max(0, surface + humanoid.HipHeight + root.Size.Y / 2 - root.Position.Y)
+				root.CFrame += Vector3.new(0, lift, 0)
+				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
 			if not utility.Platform then
 				local part = Instance.new("Part")
 				part.Name = "OLOWaterPlatform"; part.Anchored = true; part.Transparency = 1
 				part.CanCollide = true; part.CanTouch = false; part.CanQuery = false
 				part.Size = Vector3.new(16, 1, 16); utility.Platform = part
 			end
-			utility.Platform.Position = Vector3.new(root.Position.X, hit.Position.Y - 0.5, root.Position.Z)
+			utility.Platform.Position = Vector3.new(root.Position.X, surface - 0.5, root.Position.Z)
 			utility.Platform.Parent = workspace
 		end
 		function utility.Request(key, interval, character, action)
@@ -804,7 +835,7 @@ local function mount(playerGui, iconId)
 				end)
 			end
 		end
-		table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+		table.insert(aimConnections, (runService.PreSimulation or runService.RenderStepped):Connect(function(dt)
 			local ok, reason = pcall(utility.Update, dt)
 			if not ok then utility.Reset(); if utility.Error ~= tostring(reason) then warn("OLO Utility: " .. tostring(reason)); utility.Error = tostring(reason) end end
 		end))
@@ -1324,15 +1355,6 @@ local function mount(playerGui, iconId)
 			end)
 			aimStatus = label(details, "Combat runtime not loaded.", 92, 96, 14, accent, false)
 			label(details, "Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately.", 196, 76, 14, muted, false)
-			local fly = featureSection(page, "FlySection", 2)
-			local flyButton = localOption(fly, "Fly", "Fly", "Enabled", 0)
-			local flyOptions = featureOptions(fly, flyButton, 46, 148, "Fly")
-			localOption(flyOptions, "Speed (studs/s)", "Fly", "Speed", 0)
-			label(flyOptions, "WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s.", 46, 60, 14, muted, false)
-			local status = label(flyOptions, "", 110, 32, 14, muted, false)
-			table.insert(visualControls, function()
-				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
-			end)
 			local follow = featureSection(page, "AutoFollowSection", 3)
 			local followButton = localOption(follow, "Auto Follow", "AutoFollow", "Enabled", 0)
 			local followOptions = featureOptions(follow, followButton, 46, 458, "Auto Follow")
@@ -1356,11 +1378,20 @@ local function mount(playerGui, iconId)
 				section.Size = UDim2.new(1, -6, 0, 38)
 				localOption(section, item[1], "Utility", item[2], 0)
 			end
+			local fly = featureSection(page, "FlySection", 6)
+			local flyButton = localOption(fly, "Fly", "Fly", "Enabled", 0)
+			local flyOptions = featureOptions(fly, flyButton, 46, 148, "Fly")
+			localOption(flyOptions, "Speed (studs/s)", "Fly", "Speed", 0)
+			label(flyOptions, "WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s.", 46, 60, 14, muted, false)
+			local status = label(flyOptions, "", 110, 32, 14, muted, false)
+			table.insert(visualControls, function()
+				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
+			end)
 			local section = featureSection(page, "WalkSpeedSection", 5)
 			local enabled = localOption(section, "Walk Speed", "Utility", "WalkSpeed", 0)
 			local options = featureOptions(section, enabled, 46, 120, "Walk Speed")
 			localOption(options, "Speed (studs/s)", "Utility", "Speed", 0)
-			label(options, "Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking pauses during Fly or Auto Follow.", 46, 74, 14, muted, false)
+			label(options, "Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water and WaterBase ocean surfaces, and pauses during Fly or Auto Follow.", 46, 74, 14, muted, false)
 		end},
 		{name = "Macro", title = "Macro", build = function(page)
 			featureStack(page)
