@@ -14,17 +14,18 @@ local function mount(playerGui, iconId)
 	local muted = Color3.fromHex("AEB3BE")
 	local line = Color3.fromHex("3A3F4A")
 	-- UI motion and semantic themes. Repeated updates reuse goals; interrupted tweens are cancelled.
-	local ui = {Theme = "Graphite", Motion = true, Alive = true,
+	local ui = {Theme = "OLO", Motion = true, Alive = true,
 		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"}),
 		Shown = setmetatable({}, {__mode = "k"}), Fades = setmetatable({}, {__mode = "k"})}
 	ui.Themes = {
-		Graphite = {"01FED7", "1B1D23", "E8E9ED", "AEB3BE", "3A3F4A", "252830"},
-		Mint = {"00FFCC", "090E0D", "F1FAF8", "A0B6B1", "243833", "101C19"},
+		OLO = {"01FED7", "1B1D23", "E8E9ED", "AEB3BE", "3A3F4A", "252830"},
+		Forest = {"8DBB82", "111A15", "E8EFE5", "A0B29F", "344A39", "1D2C22"},
 		Ocean = {"70C8FF", "0B1220", "F0F6FF", "A9BBD1", "2B4059", "142238"},
 		Rose = {"FFA8C8", "180F16", "FFF1F7", "C7ABB9", "4C303F", "291B25"},
 		Light = {"006B59", "F5FAF8", "142922", "526B60", "B4C9BE", "E5EFE9"},
 	}
-	ui.Names = {"Graphite", "Mint", "Ocean", "Rose", "Light"}
+	ui.Names = {"OLO", "Forest", "Ocean", "Rose", "Light"}
+	ui.Aliases = {Graphite = "OLO", Mint = "Forest"}
 	ui.Service = game:GetService("TweenService")
 	ui.Palette = {accent, background, white, muted, line, Color3.fromHex("252830")}
 	function ui.Surface() return ui.Palette[6] end
@@ -69,6 +70,7 @@ local function mount(playerGui, iconId)
 		end
 	end
 	function ui.SetTheme(name)
+		name = ui.Aliases[name] or name
 		if not ui.Themes[name] then return false end
 		ui.Theme = name
 		for role, hex in ipairs(ui.Themes[name]) do ui.Palette[role] = Color3.fromHex(hex) end
@@ -236,7 +238,7 @@ local function mount(playerGui, iconId)
 		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
 		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
 		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
-		Theme="テーマ", Graphite="グラファイト", ["Control panel"]="コントロールパネル", Mint="ミント", Ocean="オーシャン", Rose="ローズ", Light="ライト",
+		Theme="テーマ", OLO="OLO", ["Control panel"]="コントロールパネル", Forest="フォレスト", Ocean="オーシャン", Rose="ローズ", Light="ライト",
 		["Smooth animations"]="スムーズなアニメーション",
 		["Wallpaper"]="壁紙", ["Wallpaper Image"]="壁紙画像", Opacity="透過率",
 		["Enter image URL or asset ID"]="画像URLまたはアセットIDを入力", ["Apply"]="適用", ["Clear"]="クリア",
@@ -1678,7 +1680,7 @@ local function mount(playerGui, iconId)
 			local data = httpService:JSONDecode(encoded)
 			if type(data) ~= "table" or data.schema ~= 1 or data.userId ~= localPlayer.UserId
 				or not validPosition(data.window) or not validPosition(data.icon)
-				or (data.theme ~= nil and (type(data.theme) ~= "string" or not ui.Themes[data.theme]))
+				or (data.theme ~= nil and (type(data.theme) ~= "string" or not (ui.Themes[data.theme] or ui.Aliases[data.theme])))
 			or (data.motion ~= nil and type(data.motion) ~= "boolean")
 			or (data.language ~= nil and data.language ~= "en" and data.language ~= "ja")
 				or (data.hud ~= nil and not validPosition(data.hud))
@@ -1710,7 +1712,7 @@ local function mount(playerGui, iconId)
 			clampPosition(launcher, data.icon.x, data.icon.y)
 			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
 			ui.SetMotion(data.motion ~= false)
-			ui.SetTheme(data.theme or "Graphite")
+			ui.SetTheme(data.theme or "OLO")
 			if data.language then language = data.language end
 			refreshLanguage()
 			refreshHUD()

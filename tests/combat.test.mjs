@@ -1145,9 +1145,9 @@ return true
 `);
 });
 
-test('GUI Graphite: default palette, raised surfaces and legacy themes retain semantic roles', async () => {
- await checkLuau('gui-graphite-surfaces', uiFixture + uiController + `
-assert(ui.Theme=='Graphite' and ui.Names[1]=='Graphite')
+test('GUI OLO: default palette, raised surfaces and legacy themes retain semantic roles', async () => {
+ await checkLuau('gui-olo-surfaces', uiFixture + uiController + `
+assert(ui.Theme=='OLO' and ui.Names[1]=='OLO')
 assert(ui.Surface()=='252830' and accent=='01FED7')
 local header={BackgroundColor3=ui.Surface()}
 local control={BackgroundColor3=line,TextColor3=accent}
@@ -1158,8 +1158,21 @@ for _,name in ipairs(ui.Names) do
  assert(header.BackgroundColor3==ui.Surface())
  assert(control.BackgroundColor3==line and control.TextColor3==accent)
 end
-ui.SetTheme('Graphite'); finishTweens()
+ui.SetTheme('OLO'); finishTweens()
 assert(header.BackgroundColor3=='252830' and control.BackgroundColor3=='3A3F4A')
+return true
+`);
+});
+
+test('GUI Forest: woodland palette and old theme aliases use canonical names', async () => {
+ await checkLuau('gui-forest-aliases', uiFixture + uiController + `
+assert(ui.SetTheme('Forest')); finishTweens()
+assert(ui.Theme=='Forest' and accent=='8DBB82' and background=='111A15')
+assert(white=='E8EFE5' and muted=='A0B29F' and line=='344A39' and ui.Surface()=='1D2C22')
+assert(ui.SetTheme('Mint') and ui.Theme=='Forest')
+assert(ui.SetTheme('Graphite') and ui.Theme=='OLO'); finishTweens()
+assert(accent=='01FED7' and background=='1B1D23')
+assert(not table.find(ui.Names,'Mint') and not table.find(ui.Names,'Graphite'))
 return true
 `);
 });
@@ -2345,8 +2358,8 @@ assert(themeButton and animations and panel.BackgroundColor3=='1B1D23')
 assert(settingsPage:FindFirstChild('WallpaperEnabled').BackgroundColor3=='252830')
 assert(settingsPage:FindFirstChild('ConfigStatus').Position.Y.Offset+80 < settingsPage:FindFirstChild('WallpaperEnabled').Position.Y.Offset)
 assert(themeButton.Position.Y.Offset==638)
-assert(themeButton.Text=='Graphite')
-for _,hex in ipairs({'090E0D','0B1220','180F16','F5FAF8','1B1D23'}) do
+assert(themeButton.Text=='OLO')
+for _,hex in ipairs({'111A15','0B1220','180F16','F5FAF8','1B1D23'}) do
  themeButton.Activated:Fire(); render:Fire(0); assert(panel.BackgroundColor3==hex)
 end
 themeButton.Activated:Fire(); themeButton.Activated:Fire(); animations.Activated:Fire(); render:Fire(0)
@@ -2360,7 +2373,13 @@ local before=tweenCount; themeButton.Activated:Fire(); render:Fire(0); assert(tw
 -- The new default also round-trips explicitly, not just through legacy fallback.
 appearance.theme='Graphite'; loadConfig.Activated:Fire(); render:Fire(0)
 assert(panel.BackgroundColor3=='1B1D23' and panel:FindFirstChild('Header').BackgroundColor3=='252830')
-assert(themeButton.Text=='Graphite')
+assert(themeButton.Text=='OLO')
+-- Old Mint configs migrate to Forest and re-save under the canonical name.
+appearance.theme='Mint'; loadConfig.Activated:Fire(); render:Fire(0)
+assert(themeButton.Text=='Forest' and panel.BackgroundColor3=='111A15')
+saveConfig.Activated:Fire()
+assert(encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])].theme=='Forest')
+shared.__OLOConfigs['OLO-config-12345.json']=appearanceText
 appearance.theme='invalid'; Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 appearance.theme='Ocean'; appearance.motion='yes'
