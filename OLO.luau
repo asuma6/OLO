@@ -20,15 +20,16 @@ local function mount(playerGui, iconId)
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
 		["Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled."]="各スロットは10枠です。キーをクリックしてZ/X/C/V/Fを選べます。6〜10枠は初期状態ではOFFです。",
 		["Key already held"]="同じキーの保持時間が重複しています",
+		["Skill completion timeout"]="技の終了を30秒間確認できなかったため停止しました",
 		["Clear bind"]="割り当て解除", ["Run / Stop"]="開始 / 停止", ["Start (s)"]="開始（秒）", ["Hold (s)"]="保持（秒）",
 		Tap="短押し", Running="実行中", ["Input unavailable"]="入力APIが利用できません",
 		Current="現在の装備", Melee="格闘", Fruit="果実", Sword="剣", Gun="銃",
 		["Selected weapon unavailable"]="指定した武器を所持していません",
 		["Cannot equip weapon"]="武器を装備できません",
 		["Weapon switch blocked while holding"]="キー保持中は武器を切り替えられません",
-		["Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Schedule different weapons after Hold ends."]="キーごとに武器種を選べます。現在の装備は切替なし。未所持なら停止します。別の武器の技はHold終了後に設定してください。",
+		["Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Each skill waits for the previous cast and action animation to finish."]="キーごとに武器種を選べます。現在の装備は切替なし。未所持なら停止します。前の技の発動・アクションアニメーションが終わってから次へ進みます。",
 		["Press a key (Esc cancels)"]="キーを押す（Escで取消）",
-		["Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop."]="カーソルを動かさずRoblox内に入力します。照準補正は別途ONにしてください。Fは既存の照準動作のままです。開始はマクロ開始からの秒数、保持は秒数です。Tapは0.03秒で解放。同じ開始キーで停止します。",
+		["Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Start times are earliest times from macro start; busy skills delay the next step. Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop."]="カーソルを動かさずRoblox内に入力します。照準補正は別途ONにしてください。Fは既存の照準動作のままです。開始はマクロ開始からの最短開始秒数です。技の実行中は次の枠を待機させます。保持は秒数です。Tapは0.03秒で解放。同じ開始キーで停止します。",
 		["Player ESP"]="プレイヤーESP", ["Silent Aim"]="照準補正", Fly="飛行",
 		["Active"]="動作中",
 		["Box Style"]="枠の種類", Corner="四隅", Off="非表示",
@@ -596,22 +597,31 @@ local function mount(playerGui, iconId)
 		local character = players.LocalPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if not humanoid or humanoid.Health <= 0 then macro.Status = "Respawning"; return end
-		local events = {}
-		for _, step in ipairs(localSettings.Macro[index].Steps) do
+		local steps = {}
+		for order, step in ipairs(localSettings.Macro[index].Steps) do
 			if step.Enabled then
-				table.insert(events, {At = step.At, Key = step.Key, Category = step.Category or "Current", Down = true})
-				table.insert(events, {At = step.At + (step.Mode == "Hold" and step.Duration or 0.03), Key = step.Key, Down = false})
+				table.insert(steps, {At = step.At, Order = order, Key = step.Key, Category = step.Category or "Current", Duration = step.Mode == "Hold" and step.Duration or 0.03})
 			end
 		end
-		table.sort(events, function(a, b)
-			if a.At == b.At then
-				if a.Down ~= b.Down then return not a.Down end
-				return a.Key < b.Key
-			end
+		table.sort(steps, function(a, b)
+			if a.At == b.At then return a.Order < b.Order end
 			return a.At < b.At
 		end)
 		macro.Status = "Running"
-		macro.Running = {Slot = index, Time = 0, Next = 1, Events = events}
+		macro.Running = {Slot = index, Time = 0, Next = 1, Steps = steps}
+	end
+	function macro.SkillBusy(character, humanoid)
+		local busy = character:FindFirstChild("Busy")
+		local stun = character:FindFirstChild("Stun")
+		if busy and busy:IsA("BoolValue") and busy.Value then return true end
+		if stun and stun:IsA("NumberValue") and stun.Value > 0 then return true end
+		local animator = humanoid:FindFirstChildOfClass("Animator")
+		if animator then
+			for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+				if track.IsPlaying and track.Priority.Value >= Enum.AnimationPriority.Action.Value then return true end
+			end
+		end
+		return false
 	end
 	function macro.Update(dt)
 		if not macro.Running then
@@ -625,17 +635,34 @@ local function mount(playerGui, iconId)
 		end
 		local running = macro.Running
 		running.Time += dt
-		while running.Next <= #running.Events and running.Events[running.Next].At <= running.Time do
-			local event = running.Events[running.Next]
-			if event.Down and macro.Held[event.Key] then macro.Status = "Key already held"; macro.Stop(); return end
-			if event.Down and not macro.Equip(event.Category) then macro.Stop(); return end
-			-- Record before sending so even a partially failed key-down gets a release attempt.
-			if event.Down then macro.Held[event.Key] = true end
-			if not macro.Send(event.Key, event.Down) then macro.Stop(); return end
-			if not event.Down then macro.Held[event.Key] = nil end
-			running.Next += 1
+		local busy = macro.SkillBusy(character, humanoid)
+		local active = running.Active
+		if active then
+			if not active.Released then
+				-- Measure Hold from the actual key-down, not the scheduled timestamp.
+				if running.Time - active.Started < active.Step.Duration then return end
+				if not macro.Send(active.Step.Key, false) then macro.Stop(); return end
+				macro.Held[active.Step.Key] = nil
+				active.Released = running.Time
+				active.QuietSince = running.Time
+				return
+			end
+			if busy then active.QuietSince = running.Time end
+			-- Allow delayed Busy/animation replication, then require a quiet interval.
+			if busy or running.Time - active.Released < 0.15 or running.Time - active.QuietSince < 0.1 then
+				if running.Time - active.Released >= 30 then macro.Status = "Skill completion timeout"; macro.Stop() end
+				return
+			end
+			running.Active = nil
 		end
-		if running.Next > #running.Events then macro.Running = nil; macro.Status = "Ready" end
+		if running.Next > #running.Steps then macro.Running = nil; macro.Status = "Ready"; return end
+		local step = running.Steps[running.Next]
+		if busy or step.At > running.Time then return end
+		if not macro.Equip(step.Category) then macro.Stop(); return end
+		macro.Held[step.Key] = true
+		if not macro.Send(step.Key, true) then macro.Stop(); return end
+		running.Active = {Step = step, Started = running.Time}
+		running.Next += 1
 	end
 	table.insert(aimConnections, runService.RenderStepped:Connect(macro.Update))
 	table.insert(aimConnections, inputService.InputBegan:Connect(function(input, processed)
@@ -1197,8 +1224,8 @@ local function mount(playerGui, iconId)
 			local intro = featureSection(page, "MacroIntro", 0)
 			intro.Size = UDim2.new(1, -6, 0, 274)
 			label(intro, "Macro", 0, 28, 20, white, true)
-			label(intro, "Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop.", 34, 116, 14, muted, false)
-			label(intro, "Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Schedule different weapons after Hold ends.", 154, 68, 14, muted, false)
+			label(intro, "Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Start times are earliest times from macro start; busy skills delay the next step. Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop.", 34, 116, 14, muted, false)
+			label(intro, "Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Each skill waits for the previous cast and action animation to finish.", 154, 68, 14, muted, false)
 			label(intro, "Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled.", 226, 48, 14, muted, false)
 			local function button(parent, name, text, x, y, width, action)
 				local control = create("TextButton", parent, {Name = name, Text = text, TextSize = 13,

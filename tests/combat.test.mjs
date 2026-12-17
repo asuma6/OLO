@@ -32,11 +32,19 @@ local gui={Destroying=signal()}
 local aim={alive=true}
 local aimConnections={}
 local runService={RenderStepped=signal()}
-local humanoid={Health=100}
+local busyValue,stunValue=false,0
+local tracks={}
+local humanoid={Health=100,FindFirstChildOfClass=function() return {GetPlayingAnimationTracks=function() return tracks end} end}
+Enum.AnimationPriority={Action={Value=2}}
+local castNodes={Busy={IsA=function(_,class) return class=='BoolValue' end},Stun={IsA=function(_,class) return class=='NumberValue' end}}
 local players={LocalPlayer={CharacterRemoving=signal(),Character={FindFirstChildOfClass=function() return humanoid end}}}
 local backpackTools, equippedTools={},{}
 local backpack={GetChildren=function() return backpackTools end}
 local character=players.LocalPlayer.Character
+character.FindFirstChild=function(_,name)
+ if name=='Busy' then castNodes.Busy.Value=busyValue; return castNodes.Busy end
+ if name=='Stun' then castNodes.Stun.Value=stunValue; return castNodes.Stun end
+end
 character.GetChildren=function() return equippedTools end
 players.LocalPlayer.FindFirstChildOfClass=function(_,class) if class=='Backpack' then return backpack end end
 local equipDenied=false
@@ -87,7 +95,8 @@ for index=1,3 do
  end
  local before=#events
  macro.Start(index)
- for order=1,10 do macro.Update(order==1 and 0 or 0.16); macro.Update(0.04) end
+ for order=1,10 do macro.Update(order==1 and 0 or 0.2); macro.Update(0.04) end
+ macro.Update(0.2)
  assert(#events==before+20 and not macro.Running and not next(macro.Held))
 end
 return true
@@ -109,14 +118,16 @@ return true
 `);
 });
 
-test("Macro: overlapping repeated keys stop and release the original Hold", async () => {
+test("Macro: repeated keys wait for the original Hold to finish", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
 local first=localSettings.Macro[1].Steps[1]; first.Enabled=true; first.Mode='Hold'; first.Duration=1
 local second=localSettings.Macro[1].Steps[10]; second.Enabled=true; second.Key='Z'; second.At=0.2
 macro.Start(1); macro.Update(0); macro.Update(0.2)
-assert(not macro.Running and not next(macro.Held) and #events==2 and not events[2].Down)
-assert(macro.Status=='Key already held')
+assert(macro.Running and macro.Held.Z and #events==1)
+macro.Update(0.8); assert(#events==2 and not events[2].Down)
+macro.Update(0.2); assert(#events==3 and events[3].Down)
+macro.Update(0.04); macro.Update(0.2); assert(not macro.Running and not next(macro.Held))
 return true
 `);
 });
@@ -131,7 +142,7 @@ for _,kind in ipairs({'Melee','Fruit','Sword','Gun'}) do
   step.Enabled=true; step.Category=kind; step.At=0.2; step.Mode=slot==2 and 'Hold' or 'Tap'; step.Duration=0.5
   macro.Start(slot); macro.Update(0.19); local count=#events
   macro.Update(0.01); assert(tool.Parent==character and #events==count+1 and events[#events].Down)
-  macro.Update(slot==2 and 0.51 or 0.04); assert(not macro.Running and not next(macro.Held))
+  macro.Update(slot==2 and 0.51 or 0.04); macro.Update(0.2); assert(not macro.Running and not next(macro.Held))
  end
 end
 return true
@@ -148,20 +159,19 @@ return true
 `);
 });
 
-test("Macro: cross-weapon Hold overlaps stop and release, sequential switches succeed", async () => {
+test("Macro: cross-weapon overlaps wait before switching and casting", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 weapon('Melee'); weapon('Sword')
 for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
 local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Category='Melee'; z.Mode='Hold'; z.Duration=1
 local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.Category='Sword'; x.At=0.2
 macro.Start(1); macro.Update(0); macro.Update(0.2)
-assert(not macro.Running and not next(macro.Held) and #events==2 and not events[2].Down)
-assert(macro.Status=='Weapon switch blocked while holding')
-x.At=1
-macro.Start(1); macro.Update(0); macro.Update(1)
+assert(macro.Running and macro.Held.Z and #events==1 and equippedTools[1].ToolTip=='Melee')
+macro.Update(0.8); assert(#events==2 and not events[2].Down)
+macro.Update(0.2)
 assert(events[#events-1].Key=='Z' and not events[#events-1].Down)
 assert(events[#events].Key=='X' and events[#events].Down)
-macro.Update(0.04); assert(not macro.Running)
+macro.Update(0.04); macro.Update(0.2); assert(not macro.Running)
 return true
 `);
 });
@@ -181,19 +191,64 @@ test("Macro: Tap sends down then up at the configured start time", async () => {
 for index,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=index==1; s.At=0.2 end
 macro.Start(1); macro.Update(0.19); assert(#events==0)
 macro.Update(0.01); assert(#events==1 and events[1].Down)
-macro.Update(0.031); assert(#events==2 and not events[2].Down and not macro.Running)
+macro.Update(0.031); assert(#events==2 and not events[2].Down and macro.Running)
+macro.Update(0.2); assert(not macro.Running)
 return true
 `);
 });
 
-test("Macro: Hold duration overlaps an independently timed Tap", async () => {
+test("Macro: Hold duration delays an independently timed Tap", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
 local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Mode='Hold'; z.At=0; z.Duration=1
 local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0.2
 macro.Start(1); macro.Update(0); macro.Update(0.2); macro.Update(0.04)
-assert(#events==3 and events[1].Key=='Z' and events[1].Down and events[2].Key=='X' and not events[3].Down)
-assert(macro.Held.Z); macro.Update(0.77); assert(not next(macro.Held) and events[4].Key=='Z')
+assert(#events==1 and macro.Held.Z)
+macro.Update(0.77); assert(#events==2 and events[2].Key=='Z' and not next(macro.Held))
+macro.Update(0.2); assert(events[3].Key=='X' and events[3].Down)
+macro.Update(0.04); macro.Update(0.2); assert(not macro.Running)
+return true
+`);
+});
+
+test("Macro: Busy, stun and action animations block the next skill and weapon switch", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+weapon('Melee'); weapon('Sword')
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Category='Melee'
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.Category='Sword'; x.At=0
+macro.Start(1); macro.Update(0); busyValue=true; macro.Update(0.04)
+macro.Update(2); assert(#events==2 and macro.Running and equippedTools[1].ToolTip=='Melee')
+busyValue=false; stunValue=1; macro.Update(1); assert(#events==2)
+stunValue=0; tracks={{IsPlaying=true,Priority={Value=2}}}; macro.Update(1); assert(#events==2)
+tracks={}; macro.Update(0.11); assert(#events==3 and equippedTools[1].ToolTip=='Sword')
+macro.Update(0.04); macro.Update(0.2); assert(not macro.Running)
+return true
+`);
+});
+
+test("Macro: delayed Busy blocks completion, stalled casts stop, idle animation does not block", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true
+tracks={{IsPlaying=true,Priority={Value=1}}}
+macro.Start(1); macro.Update(0); macro.Update(0.04); macro.Update(0.08)
+assert(macro.Running); busyValue=true; macro.Update(0.1); assert(macro.Running)
+macro.Update(30); assert(not macro.Running and macro.Status=='Skill completion timeout' and not next(macro.Held))
+busyValue=false; macro.Start(1); macro.Update(0); macro.Update(0.04); macro.Update(0.2); assert(not macro.Running)
+return true
+`);
+});
+
+test("Macro: frame stalls cannot collapse Hold or send several key-downs together", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true; z.Mode='Hold'; z.Duration=1
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0
+macro.Start(1); macro.Update(10); assert(#events==1 and macro.Held.Z)
+macro.Update(0.5); assert(#events==1)
+macro.Update(0.5); assert(#events==2 and not next(macro.Held))
+macro.Update(10); assert(#events==3 and macro.Held.X)
 return true
 `);
 });
@@ -1008,6 +1063,7 @@ render:Fire(0.1); assert(#macroEvents==0)
 render:Fire(0.1); assert(#macroEvents==1 and macroEvents[1].down and macroEvents[1].key=='Z')
 render:Fire(0.2); assert(#macroEvents==1)
 render:Fire(0.21); assert(#macroEvents==2 and not macroEvents[2].down)
+render:Fire(0.2) -- The final skill remains running until its completion window ends.
 -- Stop the held key immediately on focus loss, or by repeating the bind.
 inputService.InputBegan:Fire({UserInputType='Keyboard',KeyCode='K'},false)
 render:Fire(0.2); assert(macroEvents[#macroEvents].down)
