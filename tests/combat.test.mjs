@@ -227,6 +227,41 @@ return true
 `);
 });
 
+test("Macro: observed casts advance on the first idle frame without a quiet delay", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,kind in ipairs({'busy','stun','animation'}) do
+ localSettings.Macro=macro.Defaults()
+ for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+ local z=localSettings.Macro[1].Steps[1]; z.Enabled=true
+ local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=0
+ macro.Start(1); macro.Update(0); local count=#events
+ busyValue=kind=='busy'; stunValue=kind=='stun' and 1 or 0
+ tracks=kind=='animation' and {{IsPlaying=true,Priority={Value=2},Looped=false}} or {}
+ macro.Update(0.04); assert(#events==count+1 and not next(macro.Held))
+ macro.Update(0.01); assert(#events==count+1)
+ busyValue=false; stunValue=0; tracks={}
+ macro.Update(0.01); assert(#events==count+2 and macro.Held.X)
+ macro.Stop()
+end
+return true
+`);
+});
+
+test("Macro: unobserved casts retain replication grace and respect scheduled start times", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end
+local z=localSettings.Macro[1].Steps[1]; z.Enabled=true
+local x=localSettings.Macro[1].Steps[2]; x.Enabled=true; x.At=1
+macro.Start(1); macro.Update(0); macro.Update(0.04); macro.Update(0.08)
+assert(#events==2 and macro.Running.Active)
+busyValue=true; macro.Update(0.01); assert(#events==2)
+busyValue=false; macro.Update(0.01); assert(#events==2 and not macro.Running.Active)
+macro.Update(0.85); assert(#events==2)
+macro.Update(0.02); assert(#events==3 and macro.Held.X)
+return true
+`);
+});
+
 test("Macro: delayed Busy blocks completion, stalled casts stop, idle animation does not block", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=false end

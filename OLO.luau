@@ -647,18 +647,18 @@ local function mount(playerGui, iconId)
 		local active = running.Active
 		local busy = macro.SkillBusy(character, humanoid, active)
 		if active then
+			if busy then active.ObservedBusy = true end
 			if not active.Released then
 				-- Measure Hold from the actual key-down, not the scheduled timestamp.
 				if running.Time - active.Started < active.Step.Duration then return end
 				if not macro.Send(active.Step.Key, false) then macro.Stop(); return end
 				macro.Held[active.Step.Key] = nil
 				active.Released = running.Time
-				active.QuietSince = running.Time
 				return
 			end
-			if busy then active.QuietSince = running.Time end
-			-- Allow delayed Busy/animation replication, then require a quiet interval.
-			if busy or running.Time - active.Released < 0.15 or running.Time - active.QuietSince < 0.1 then
+			-- Once a cast was observed, advance on its first idle frame.
+			-- Keep the replication grace only when no cast signal was observed.
+			if busy or (not active.ObservedBusy and running.Time - active.Released < 0.15) then
 				if running.Time - active.Released >= 30 then macro.Status = "Skill completion timeout"; macro.Stop() end
 				return
 			end
