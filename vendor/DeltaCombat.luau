@@ -4440,6 +4440,7 @@ local ConfigChoices = {
     Mode={Always=true,Hold=true,Toggle=true}, TargetPart={Chest=true,RootPart=true,["Closest Body"]=true},
     Priority={Crosshair=true,Closest=true,["Lowest HP"]=true}, Box={Corner=true,["2D"]=true,Off=true},
 }
+local HuntSnapshot = nil
 local function exportConfig()
     local result = {}
     for _, group in ipairs({"Silent", "ESP", "Settings"}) do
@@ -4451,6 +4452,9 @@ local function exportConfig()
                 result[group][key] = value
             end
         end
+    end
+    if HuntSnapshot then
+        for key, value in pairs(HuntSnapshot.Values) do result.Silent[key] = value end
     end
     return result
 end
@@ -4490,6 +4494,10 @@ local function importConfig(data)
             pending[group][key] = value
         end
     end
+    if HuntSnapshot then
+        for key, value in pairs(HuntSnapshot.Values) do Config.Silent[key] = value end
+        FocusedPlayer = HuntSnapshot.Focus; StickyTargetPlayer = HuntSnapshot.Sticky; HuntSnapshot = nil
+    end
     for group, values in pairs(pending) do
         for key, value in pairs(values) do Config[group][key] = value end
     end
@@ -4505,6 +4513,34 @@ return {
     ExportConfig = exportConfig,
     ImportConfig = importConfig,
     Version = "OLO-Delta-2",
+    CanHunt = function(player: Player)
+        if not Session.IsAlive() or player == LocalPlayer or player.Parent ~= Players then return false end
+        local alive = BF.IsPlayerAlive(player, player.Character)
+        return alive and not BF.IsAlly(player) and not BF.IsPlayerInSafeZone(player, player.Character)
+    end,
+    BeginHunt = function(player: Player)
+        if not Session.IsAlive() or player == LocalPlayer or player.Parent ~= Players
+            or not BF.IsPlayerAlive(player, player.Character) or BF.IsAlly(player)
+            or BF.IsPlayerInSafeZone(player, player.Character) then return false end
+        if not HuntSnapshot then
+            HuntSnapshot = {Focus = FocusedPlayer, Sticky = StickyTargetPlayer, Toggle = ToggleStates.Silent, Values = {}}
+            for _, key in ipairs({"Enabled", "Mode", "FocusOne", "UseFOV", "TeamCheck", "IgnoreSafeZone", "MaxDistance", "ApplySkills"}) do
+                HuntSnapshot.Values[key] = Config.Silent[key]
+            end
+        end
+        Config.Silent.Enabled = true; Config.Silent.Mode = "Always"; Config.Silent.FocusOne = true
+        Config.Silent.UseFOV = false; Config.Silent.TeamCheck = true; Config.Silent.IgnoreSafeZone = true
+        Config.Silent.MaxDistance = 3500; Config.Silent.ApplySkills = true; ToggleStates.Silent = true
+        FocusedPlayer = player; StickyTargetPlayer = player
+        resetCombatInput()
+        return true
+    end,
+    EndHunt = function()
+        if not HuntSnapshot then return end
+        for key, value in pairs(HuntSnapshot.Values) do Config.Silent[key] = value end
+        FocusedPlayer = HuntSnapshot.Focus; StickyTargetPlayer = HuntSnapshot.Sticky; ToggleStates.Silent = HuntSnapshot.Toggle
+        HuntSnapshot = nil; resetCombatInput(); refreshMenuUI()
+    end,
     GetESPSettings = function()
         return table.clone(Config.ESP)
     end,
