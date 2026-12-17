@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.28"
+local VERSION = "v0.0.29"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -17,6 +17,9 @@ local function mount(playerGui, iconId)
 	local language = "en"
 	local translations = {
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
+		["Auto turn Off Camera shake"]="カメラの揺れを自動無効化", ["Auto fast mode"]="自動軽量モード",
+		["Disable camera shake scripts and the game CameraShaker while enabled. Turning off restores changed settings."]="ONの間、カメラ揺れスクリプトとゲームのCameraShakerを停止します。OFFで変更した設定を復元します。",
+		["Reduce local shadows, particles, trails and post-processing. New effects are handled automatically. Turning off restores changed settings."]="影・パーティクル・軌跡・画面効果をローカルで軽減します。追加された効果にも自動適用。OFFで変更した設定を復元します。",
 		["Auto turn on PvP"]="PvPを自動有効化", ["Crosshair Editor"]="クロスヘア編集", ["Auto EZ"]="Auto EZ",
 		Length="長さ", Gap="間隔", Thickness="太さ", Red="赤", Green="緑", Blue="青", ["Opacity (%)"]="不透明度（%）", ["Center Dot"]="中央の点",
 		["Enable PvP when the disabled indicator is visible. Server cooldowns still apply."]="PvP無効の表示がある時に有効化します。サーバーのクールダウンは必要です。",
@@ -710,11 +713,13 @@ local function mount(playerGui, iconId)
 			-- Utility controller: independent of combat and macro activation.
 		local utility = {Clock = 0, Last = {}, Pending = {}, Alive = true}
 		function utility.Defaults()
-			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16, AutoPvP = false}
+			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16, AutoPvP = false, NoCameraShake = false, FastMode = false}
 		end
 		function utility.Valid(value)
 			if type(value) ~= "table" then return false end
-			if value.AutoPvP ~= nil and type(value.AutoPvP) ~= "boolean" then return false end
+			for _, key in ipairs({"AutoPvP", "NoCameraShake", "FastMode"}) do
+				if value[key] ~= nil and type(value[key]) ~= "boolean" then return false end
+			end
 			for _, key in ipairs({"WalkOnWater", "AutoHaki", "AutoV3", "AutoV4", "WalkSpeed"}) do
 				if type(value[key]) ~= "boolean" then return false end
 			end
@@ -771,7 +776,7 @@ local function mount(playerGui, iconId)
 			utility.Swimmer, utility.SwimmingEnabled = nil, nil
 		end
 		function utility.Reset()
-			utility.RestoreSpeed(); utility.ClearWater()
+			utility.RestoreSpeed(); utility.ClearWater(); utility.RestoreVisuals()
 		end
 		function utility.Value(character, name)
 			local node = character:FindFirstChild(name)
@@ -841,6 +846,98 @@ local function mount(playerGui, iconId)
 			utility.Platform.Position = Vector3.new(root.Position.X, surface - 0.5, root.Position.Z)
 			utility.Platform.Parent = workspace
 		end
+		-- Visual utility state owns every connection and reversible property change.
+		function utility.RestoreVisualMode(key)
+			local mode = utility[key]
+			if not mode then return end
+			utility[key] = nil; mode.Alive = false
+			for _, connection in ipairs(mode.Connections) do connection:Disconnect() end
+			for object, fields in pairs(mode.Saved) do
+				for property, record in pairs(fields) do
+					pcall(function()
+						if object[property] == record.Applied then object[property] = record.Original end
+					end)
+				end
+			end
+			if mode.Shaker and mode.WasRunning and type(mode.Shaker.Start) == "function" then
+				pcall(mode.Shaker.Start, mode.Shaker)
+			end
+		end
+		function utility.RestoreVisuals()
+			utility.RestoreVisualMode("ShakeMode"); utility.RestoreVisualMode("FastModeState")
+		end
+		function utility.VisualProperty(mode, object, property, value)
+			local fields = mode.Saved[object]
+			if fields and fields[property] then return end
+			local ok, original = pcall(function() return object[property] end)
+			if not ok then return end
+			fields = fields or {}; mode.Saved[object] = fields
+			local record = {Original = original, Applied = value}
+			fields[property] = record
+			local function apply()
+				if not mode.Alive or record.Writing then return end
+				pcall(function()
+					if object[property] ~= value then
+						record.Original = object[property]
+						record.Writing = true; object[property] = value; record.Writing = false
+					end
+				end)
+				record.Writing = false
+			end
+			local connected, connection = pcall(function() return object:GetPropertyChangedSignal(property):Connect(apply) end)
+			if connected then table.insert(mode.Connections, connection) end
+			apply()
+		end
+		function utility.VisualObject(mode, object, shake)
+			if not mode.Alive then return end
+			if shake then
+				local name = object.Name:lower():gsub("[%s_%-]", "")
+				if object:IsA("LocalScript") and (name == "camerashake" or name == "camerashaker" or name == "screenshake") then
+					utility.VisualProperty(mode, object, "Disabled", true)
+				end
+			elseif object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Beam")
+				or object:IsA("Smoke") or object:IsA("Fire") or object:IsA("Sparkles") or object:IsA("PostEffect") then
+				utility.VisualProperty(mode, object, "Enabled", false)
+			elseif object:IsA("BasePart") then
+				utility.VisualProperty(mode, object, "CastShadow", false)
+			end
+		end
+		function utility.VisualMode(key, enabled, shake)
+			if not enabled then utility.RestoreVisualMode(key); return end
+			if utility[key] then return end
+			local mode = {Alive = true, Saved = {}, Connections = {}}
+			utility[key] = mode
+			local roots = shake and {players.LocalPlayer, workspace} or {workspace, game:GetService("Lighting")}
+			for _, root in ipairs(roots) do
+				table.insert(mode.Connections, root.DescendantAdded:Connect(function(object) utility.VisualObject(mode, object, shake) end))
+				for _, object in ipairs(root:GetDescendants()) do utility.VisualObject(mode, object, shake) end
+			end
+			if not shake then utility.VisualProperty(mode, roots[2], "GlobalShadows", false) end
+		end
+		function utility.Visuals()
+			local state = localSettings.Utility
+			local alive = utility.Alive and aim.alive
+			utility.VisualMode("ShakeMode", alive and state.NoCameraShake, true)
+			utility.VisualMode("FastModeState", alive and state.FastMode, false)
+			local mode = utility.ShakeMode
+			if not mode then return end
+			if mode.Shaker then
+				pcall(mode.Shaker.Stop, mode.Shaker)
+			elseif not mode.Loading and utility.Clock - (mode.LastAttempt or -100) >= 1 then
+				mode.LastAttempt = utility.Clock
+				local util = game:GetService("ReplicatedStorage"):FindFirstChild("Util")
+				local module = util and util:FindFirstChild("CameraShaker")
+				if not module or not module:IsA("ModuleScript") then return end
+				mode.Loading = true
+				task.spawn(function()
+					local ok, shaker = pcall(require, module)
+					mode.Loading = false
+					if not mode.Alive or not ok or type(shaker) ~= "table" or type(shaker.Stop) ~= "function" then return end
+					mode.Shaker = shaker; mode.WasRunning = shaker._running == true
+					pcall(shaker.Stop, shaker)
+				end)
+			end
+		end
 		function utility.Request(key, interval, character, action)
 			if utility.Pending[key] or utility.Clock - (utility.Last[key] or -100) < interval then return end
 			utility.Last[key] = utility.Clock; utility.Pending[key] = true
@@ -854,10 +951,13 @@ local function mount(playerGui, iconId)
 		end
 		function utility.Update(dt)
 			utility.Clock += dt
+			utility.Visuals()
 			local character = players.LocalPlayer.Character
 			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 			local root = character and character:FindFirstChild("HumanoidRootPart")
-			if not utility.Alive or not aim.alive or not humanoid or humanoid.Health <= 0 or not root then utility.Reset(); return end
+			if not utility.Alive or not aim.alive or not humanoid or humanoid.Health <= 0 or not root then
+				utility.RestoreSpeed(); utility.ClearWater(); return
+			end
 			local state = localSettings.Utility
 			utility.Speed(character, humanoid, root)
 			utility.Water(character, root)
@@ -1434,7 +1534,9 @@ local function mount(playerGui, iconId)
 			if data.features then
 				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
-				if localSettings.Utility.AutoPvP == nil then localSettings.Utility.AutoPvP = false end
+				for _, key in ipairs({"AutoPvP", "NoCameraShake", "FastMode"}) do
+						if localSettings.Utility[key] == nil then localSettings.Utility[key] = false end
+					end
 				localSettings.AutoEZ = localSettings.AutoEZ or {Enabled = false}
 				localSettings.Crosshair = localSettings.Crosshair or extras.Defaults()
 				extras.Seen = {}; extras.Status = "Ready"; extras.Draw()
@@ -1598,7 +1700,16 @@ local function mount(playerGui, iconId)
 			local pvpButton = localOption(pvp, "Auto turn on PvP", "Utility", "AutoPvP", 0)
 			local pvpOptions = featureOptions(pvp, pvpButton, 46, 70, "Auto turn on PvP")
 			label(pvpOptions, "Enable PvP when the disabled indicator is visible. Server cooldowns still apply.", 0, 70, 14, muted, false)
-			local cross = featureSection(page, "CrosshairSection", 8)
+			for index, item in ipairs({
+					{"Auto turn Off Camera shake", "NoCameraShake", "Disable camera shake scripts and the game CameraShaker while enabled. Turning off restores changed settings."},
+					{"Auto fast mode", "FastMode", "Reduce local shadows, particles, trails and post-processing. New effects are handled automatically. Turning off restores changed settings."},
+				}) do
+					local section = featureSection(page, item[2] .. "Section", 8 + index)
+					local button = localOption(section, item[1], "Utility", item[2], 0)
+					local options = featureOptions(section, button, 46, 90, item[1])
+					label(options, item[3], 0, 90, 14, muted, false)
+				end
+				local cross = featureSection(page, "CrosshairSection", 8)
 			local crossButton = localOption(cross, "Crosshair Editor", "Crosshair", "Enabled", 0)
 			local crossOptions = featureOptions(cross, crossButton, 46, 494, "Crosshair Editor")
 			for index, item in ipairs({{"Length", "Length"}, {"Gap", "Gap"}, {"Thickness", "Thickness"},

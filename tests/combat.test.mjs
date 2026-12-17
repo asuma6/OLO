@@ -135,6 +135,52 @@ game.GetService=function(self,name)
 end
 `;
 
+
+const visualUtilityFixture = utilityFixture + `
+local function visualNode(class,name,properties)
+ local values=properties or {}; values.Name=name
+ local signals={}
+ local node={DescendantAdded=signal(),Children={}}
+ function node:IsA(wanted) return wanted==class or wanted=='BasePart' and class=='Part' or wanted=='PostEffect' and class=='BloomEffect' end
+ function node:GetDescendants() return table.clone(self.Children) end
+ function node:GetPropertyChangedSignal(key) signals[key]=signals[key] or signal(); return signals[key] end
+ function node:Add(child) table.insert(self.Children,child); self.DescendantAdded:Fire(child) end
+ return setmetatable(node,{__index=values,__newindex=function(_,key,value)
+  local old=values[key]; values[key]=value; if old~=value and signals[key] then signals[key]:Fire() end
+ end})
+end
+local lighting=visualNode('Lighting','Lighting',{GlobalShadows=true})
+local world=visualNode('Workspace','Workspace')
+workspace.DescendantAdded=world.DescendantAdded
+workspace.GetDescendants=function() return world:GetDescendants() end
+local localTree=visualNode('Player','LocalPlayer')
+players.LocalPlayer.DescendantAdded=localTree.DescendantAdded
+players.LocalPlayer.GetDescendants=function() return localTree:GetDescendants() end
+local shakeScript=visualNode('LocalScript','CameraShake',{Disabled=false})
+local disabledShake=visualNode('LocalScript','ScreenShake',{Disabled=true})
+local cameraScript=visualNode('LocalScript','Camera',{Disabled=false})
+localTree:Add(shakeScript); localTree:Add(disabledShake); localTree:Add(cameraScript)
+local particle=visualNode('ParticleEmitter','Dust',{Enabled=true})
+local trail=visualNode('Trail','Trail',{Enabled=false})
+local part=visualNode('Part','Island',{CastShadow=true,CanCollide=true,Transparency=0})
+world:Add(particle); world:Add(trail); world:Add(part)
+local bloom=visualNode('BloomEffect','Bloom',{Enabled=true}); lighting:Add(bloom)
+local shaker={_running=true,Stops=0,Starts=0}
+function shaker:Stop() self.Stops+=1; self._running=false end
+function shaker:Start() self.Starts+=1; self._running=true end
+local cameraModule=visualNode('ModuleScript','CameraShaker')
+local moduleAvailable=true
+local utilFolder={FindFirstChild=function(_,name) return moduleAvailable and name=='CameraShaker' and cameraModule or nil end}
+local service=game.GetService
+local moduleFail=false
+local function require(module) assert(module==cameraModule); if moduleFail then error('module unavailable') end; return shaker end
+game.GetService=function(self,name)
+ if name=='Lighting' then return lighting end
+ if name=='ReplicatedStorage' then return {FindFirstChild=function(_,key) if key=='Util' then return utilFolder end; return remoteFolder end} end
+ return service(self,name)
+end
+`;
+
 const extrasController = between(main, '-- Extras controller:', '-- End Extras controller.').replace('-- Extras controller: custom crosshair and attributed player kills.', '');
 const extrasFixture = macroFixture + `
 localSettings.AutoEZ={Enabled=false}
@@ -275,6 +321,82 @@ chat.ChatVersion='TextChatService'; failChat=true; extras.Clock=8; extras.SendEZ
 assert(#messages==2 and extras.Status~='Ready')
 failChat=false; extras.Clock=12; extras.SendEZ(); localSettings.AutoEZ.Enabled=false; flush(); assert(#messages==2)
 localSettings.AutoEZ.Enabled=true; extras.Clock=16; extras.SendEZ(); gui.Destroying:Fire(); flush(); assert(#messages==2)
+return true
+`);
+});
+
+test('Utility: visual settings default off, validate booleans and accept legacy files', async () => {
+ await checkLuau('visual-settings', utilityFixture + utilityController + `
+for _,key in ipairs({'NoCameraShake','FastMode'}) do
+ assert(localSettings.Utility[key]==false)
+ localSettings.Utility[key]=nil; assert(utility.Valid(localSettings.Utility))
+ for _,bad in ipairs({'true',0,{}}) do localSettings.Utility[key]=bad; assert(not utility.Valid(localSettings.Utility)) end
+ localSettings.Utility[key]=true; assert(utility.Valid(localSettings.Utility))
+end
+return true
+`);
+});
+
+test('Utility: camera shake scripts and module stop, reapply, and restore without disabling camera control', async () => {
+ await checkLuau('camera-shake', visualUtilityFixture + utilityController + `
+localSettings.Utility.NoCameraShake=true; utility.Update(0); flush()
+assert(shakeScript.Disabled and disabledShake.Disabled and not cameraScript.Disabled)
+assert(shaker.Stops==1 and not shaker._running and particle.Enabled)
+shakeScript.Disabled=false; assert(shakeScript.Disabled)
+local late=visualNode('LocalScript','Camera_Shake',{Disabled=false}); world:Add(late); assert(late.Disabled)
+shaker._running=true; utility.Update(0.01); assert(not shaker._running and shaker.Stops==2)
+localSettings.Utility.NoCameraShake=false; utility.Update(0)
+assert(not shakeScript.Disabled and disabledShake.Disabled and not late.Disabled)
+assert(shaker.Starts==1 and shaker._running)
+shakeScript.Disabled=false; assert(not shakeScript.Disabled)
+return true
+`);
+});
+
+test('Utility: camera module late availability, failed require and cancellation after disabling', async () => {
+ await checkLuau('camera-retry', visualUtilityFixture + utilityController + `
+moduleAvailable=false; localSettings.Utility.NoCameraShake=true; utility.Update(0); flush(); assert(shaker.Stops==0)
+moduleAvailable=true; moduleFail=true; utility.Update(1); flush(); assert(shaker.Stops==0)
+moduleFail=false; utility.Update(1); localSettings.Utility.NoCameraShake=false; utility.Update(0); flush()
+assert(shaker.Stops==0 and not shakeScript.Disabled)
+shaker._running=false; localSettings.Utility.NoCameraShake=true; utility.Update(1); flush()
+assert(shaker.Stops==1); localSettings.Utility.NoCameraShake=false; utility.Update(0); assert(shaker.Starts==0)
+return true
+`);
+});
+
+test('Utility: fast mode reduces existing and new effects and restores mixed original states', async () => {
+ await checkLuau('fast-mode', visualUtilityFixture + utilityController + `
+localSettings.Utility.FastMode=true; utility.Update(0)
+assert(not lighting.GlobalShadows and not particle.Enabled and not trail.Enabled and not bloom.Enabled and not part.CastShadow)
+assert(part.CanCollide and part.Transparency==0 and not shakeScript.Disabled and shaker.Stops==0)
+for _,class in ipairs({'Beam','Smoke','Fire','Sparkles'}) do
+ local late=visualNode(class,class,{Enabled=true}); world:Add(late); assert(not late.Enabled)
+end
+local lateBloom=visualNode('BloomEffect','LateBloom',{Enabled=true}); lighting:Add(lateBloom); assert(not lateBloom.Enabled)
+particle.Enabled=true; assert(not particle.Enabled)
+local mode=utility.FastModeState; utility.Update(0); assert(utility.FastModeState==mode)
+localSettings.Utility.FastMode=false; utility.Update(0)
+assert(lighting.GlobalShadows and particle.Enabled and not trail.Enabled and bloom.Enabled and part.CastShadow and lateBloom.Enabled)
+particle.Enabled=true; assert(particle.Enabled)
+local after=visualNode('ParticleEmitter','After',{Enabled=true}); world:Add(after); assert(after.Enabled)
+return true
+`);
+});
+
+test('Utility: visual modes combine independently and survive missing characters, then unload cleanly', async () => {
+ await checkLuau('visual-lifecycle', visualUtilityFixture + utilityController + `
+localSettings.Utility.NoCameraShake=true; localSettings.Utility.FastMode=true; utility.Update(0); flush()
+assert(shakeScript.Disabled and not particle.Enabled)
+players.LocalPlayer.Character=nil; local mode=utility.FastModeState; utility.Update(0)
+assert(utility.FastModeState==mode and not particle.Enabled)
+localSettings.Utility.NoCameraShake=false; utility.Update(0)
+assert(not shakeScript.Disabled and not particle.Enabled)
+localSettings.Utility.NoCameraShake=true; utility.Update(0); flush()
+gui.Destroying:Fire()
+assert(not shakeScript.Disabled and particle.Enabled and lighting.GlobalShadows)
+utility.Update(1); flush(); assert(not utility.ShakeMode and not utility.FastModeState)
+local late=visualNode('LocalScript','CameraShake',{Disabled=false}); world:Add(late); assert(not late.Disabled)
 return true
 `);
 });
@@ -1136,7 +1258,7 @@ local function signal()
 end
 local nodes={}
 local Instance={new=function(class)
- local n={ClassName=class, children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(), Focused=signal(),
+ local n={ClassName=class, Name=class, DescendantAdded=signal(), children={}, Activated=signal(), InputBegan=signal(), MouseButton2Click=signal(), Destroying=signal(), FocusLost=signal(), Focused=signal(),
   AbsoluteSize={X=1920,Y=1080}, IsLoaded=true, focused=false}
  function n:GetPropertyChangedSignal() return signal() end
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
@@ -1192,7 +1314,8 @@ local playerService={LocalPlayer=player,PlayerAdded=signal(),PlayerRemoving=sign
   if avatarFail then error('thumbnail unavailable') end
   return 'rbxthumb://test-headshot',true
  end}
-local workspace={CurrentCamera=nil}
+local workspace={CurrentCamera=nil,DescendantAdded=signal(),GetDescendants=function() return {} end}
+local lighting=Instance.new('Lighting'); lighting.GlobalShadows=true
 local pingFail=false
 local macroEvents={}
 local game={GetService=function(_,name)
@@ -1202,6 +1325,8 @@ local game={GetService=function(_,name)
  if name=='Players' then return playerService end
  if name=='HttpService' then return httpService end
  if name=='RunService' then return {RenderStepped=render} end
+ if name=='Lighting' then return lighting end
+ if name=='ReplicatedStorage' then return {FindFirstChild=function() return nil end} end
  error(name)
 end}
 local Enum=setmetatable({},{__index=function(t,k)
@@ -1319,6 +1444,14 @@ local utilityPage=body:FindFirstChild('Utility')
 assert(utilityPage and tabs:FindFirstChild('Utility'))
 local pvpButton=utilityPage:FindFirstChild('AutoPvPSection'):FindFirstChild('AutoPvP')
 assert(pvpButton and pvpButton:FindFirstChild('Label').Text=='Auto turn on PvP')
+local shakeButton=utilityPage:FindFirstChild('NoCameraShakeSection'):FindFirstChild('NoCameraShake')
+local fastButton=utilityPage:FindFirstChild('FastModeSection'):FindFirstChild('FastMode')
+assert(shakeButton:FindFirstChild('Label').Text=='Auto turn Off Camera shake')
+assert(fastButton:FindFirstChild('Label').Text=='Auto fast mode')
+for _,key in ipairs({'NoCameraShake','FastMode'}) do
+ local options=utilityPage:FindFirstChild(key..'Section'):FindFirstChild('FeatureOptions')
+ assert(not options.Visible); utilityPage:FindFirstChild(key..'Section'):FindFirstChild(key).MouseButton2Click:Fire(); assert(options.Visible)
+end
 local crossSection=utilityPage:FindFirstChild('CrosshairSection')
 local crossButton=crossSection:FindFirstChild('Enabled')
 local crossOptions=crossSection:FindFirstChild('FeatureOptions')
@@ -1746,13 +1879,24 @@ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 encodedValues[tonumber(languageText)].language='en'; loadConfig.Activated:Fire()
 assert(Config.ESP.MaxDistance==3250)
 -- New feature settings round-trip and malformed loads are atomic.
-pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire(); saveConfig.Activated:Fire()
+pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire()
+shakeButton.Activated:Fire(); fastButton.Activated:Fire(); render:Fire(0)
+assert(not lighting.GlobalShadows)
+saveConfig.Activated:Fire()
 local extraText=shared.__OLOConfigs['OLO-config-12345.json']
 local extraSaved=encodedValues[tonumber(extraText)]
 assert(extraSaved.features.Utility.AutoPvP and extraSaved.features.AutoEZ.Enabled)
+assert(extraSaved.features.Utility.NoCameraShake and extraSaved.features.Utility.FastMode)
+shakeButton.Activated:Fire(); fastButton.Activated:Fire(); assert(lighting.GlobalShadows)
 assert(extraSaved.features.Crosshair.Enabled and extraSaved.features.Crosshair.Length==17 and not extraSaved.features.Crosshair.Dot)
 pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire()
 loadConfig.Activated:Fire(); render:Fire(0); assert(crossOverlay.Enabled and lengthValue.Text=='17')
+assert(not lighting.GlobalShadows)
+for _,key in ipairs({'NoCameraShake','FastMode'}) do
+ extraSaved.features.Utility[key]='yes'; Config.ESP.MaxDistance=500
+ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+ extraSaved.features.Utility[key]=true
+end
 for _,bad in ipairs({-1,0/0,math.huge,'10'}) do
  extraSaved.features.Crosshair.Length=bad; Config.ESP.MaxDistance=500
  loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
@@ -1760,11 +1904,13 @@ end
 extraSaved.features.Crosshair.Length=17; extraSaved.features.AutoEZ.Enabled='yes'
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 extraSaved.features.AutoEZ=nil; extraSaved.features.Crosshair=nil; extraSaved.features.Utility.AutoPvP=nil
+extraSaved.features.Utility.NoCameraShake=nil; extraSaved.features.Utility.FastMode=nil
 loadConfig.Activated:Fire(); render:Fire(0)
 assert(not crossOverlay.Enabled and lengthValue.Text=='8')
 saveConfig.Activated:Fire()
 local legacyNew=encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])]
 assert(not legacyNew.features.Utility.AutoPvP and not legacyNew.features.AutoEZ.Enabled and not legacyNew.features.Crosshair.Enabled)
+assert(not legacyNew.features.Utility.NoCameraShake and not legacyNew.features.Utility.FastMode and lighting.GlobalShadows)
 -- Utility settings round-trip and legacy files acquire disabled defaults.
 walkToggle.Activated:Fire(); saveConfig.Activated:Fire()
 local utilityText=shared.__OLOConfigs['OLO-config-12345.json']
