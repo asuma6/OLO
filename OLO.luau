@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.23"
+local VERSION = "v0.0.24"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -16,7 +16,10 @@ local function mount(playerGui, iconId)
 	-- Keep source strings so switching languages never translates user names or setting values.
 	local language = "en"
 	local translations = {
-		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ",
+		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
+		["Walk on Water"]="水上歩行", ["Auto Haki"]="覇気を自動使用", ["Auto Use V3"]="V3を自動使用", ["Auto Use V4"]="V4を自動使用", ["Walk Speed"]="歩行速度",
+		["Auto Haki maintains Armament Haki. V3 retries when available; V4 activates with a full race meter. Unlocks and server cooldowns still apply. Automatic abilities pause while typing or running a macro."]="武装色の覇気を維持。V3は使用可能になると再発動し、V4はゲージ満タン時に発動します。解放条件・クールダウンは必要です。文字入力中・マクロ実行中は自動発動を停止します。",
+		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。飛行・自動追尾中は水上歩行を停止します。",
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
 		["Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled."]="各スロットは10枠です。キーをクリックしてZ/X/C/V/Fを選べます。6〜10枠は初期状態ではOFFです。",
 		["Key already held"]="同じキーの保持時間が重複しています",
@@ -677,7 +680,7 @@ local function mount(playerGui, iconId)
 	end
 	table.insert(aimConnections, runService.RenderStepped:Connect(macro.Update))
 	table.insert(aimConnections, inputService.InputBegan:Connect(function(input, processed)
-		if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if input.UserInputType ~= Enum.UserInputType.Keyboard or macro.SuppressBind then return end
 		if macro.Binding then
 			if input.KeyCode == Enum.KeyCode.Escape then macro.Binding = nil; return end
 			local key = input.KeyCode.Name
@@ -686,7 +689,7 @@ local function mount(playerGui, iconId)
 			localSettings.Macro[macro.Binding].Bind = key; macro.Binding = nil
 			return
 		end
-		if processed or inputService:GetFocusedTextBox() or not focused then return end
+		if processed or macro.SuppressBind or inputService:GetFocusedTextBox() or not focused then return end
 		for index, slot in ipairs(localSettings.Macro) do
 			if slot.Bind ~= "" and input.KeyCode == Enum.KeyCode[slot.Bind] then
 				if macro.Running and macro.Running.Slot == index then macro.Stop(); macro.Status = "Stopped"
@@ -699,6 +702,115 @@ local function mount(playerGui, iconId)
 	table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(function() macro.Stop() end))
 	gui.Destroying:Connect(function() macro.Stop() end)
 	-- End Macro controller.
+
+			-- Utility controller: independent of combat and macro activation.
+		local utility = {Clock = 0, Last = {}, Pending = {}, Alive = true}
+		function utility.Defaults()
+			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16}
+		end
+		function utility.Valid(value)
+			if type(value) ~= "table" then return false end
+			for _, key in ipairs({"WalkOnWater", "AutoHaki", "AutoV3", "AutoV4", "WalkSpeed"}) do
+				if type(value[key]) ~= "boolean" then return false end
+			end
+			return type(value.Speed) == "number" and value.Speed == value.Speed and value.Speed >= 1 and value.Speed <= 400
+		end
+		localSettings.Utility = utility.Defaults()
+		function utility.RestoreSpeed()
+			if utility.Humanoid and utility.Humanoid.Parent and utility.Humanoid.WalkSpeed == utility.AppliedSpeed then
+				utility.Humanoid.WalkSpeed = utility.OriginalSpeed
+			end
+			utility.Humanoid, utility.OriginalSpeed, utility.AppliedSpeed = nil, nil, nil
+		end
+		function utility.ClearWater()
+			if utility.Platform then utility.Platform:Destroy(); utility.Platform = nil end
+		end
+		function utility.Reset()
+			utility.RestoreSpeed(); utility.ClearWater()
+		end
+		function utility.Value(character, name)
+			local node = character:FindFirstChild(name)
+			if node and (node:IsA("BoolValue") or node:IsA("NumberValue") or node:IsA("IntValue")) then return node.Value end
+			return character:GetAttribute(name)
+		end
+		function utility.Water(character, root)
+			if not localSettings.Utility.WalkOnWater or localSettings.Fly.Enabled or localSettings.AutoFollow.Enabled then
+				utility.ClearWater(); return
+			end
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = {character, utility.Platform}
+			params.IgnoreWater = false
+			local hit = workspace:Raycast(root.Position + Vector3.new(0, 3, 0), Vector3.new(0, -12, 0), params)
+			if not hit or hit.Material ~= Enum.Material.Water then utility.ClearWater(); return end
+			if not utility.Platform then
+				local part = Instance.new("Part")
+				part.Name = "OLOWaterPlatform"; part.Anchored = true; part.Transparency = 1
+				part.CanCollide = true; part.CanTouch = false; part.CanQuery = false
+				part.Size = Vector3.new(16, 1, 16); utility.Platform = part
+			end
+			utility.Platform.Position = Vector3.new(root.Position.X, hit.Position.Y - 0.5, root.Position.Z)
+			utility.Platform.Parent = workspace
+		end
+		function utility.Request(key, interval, character, action)
+			if utility.Pending[key] or utility.Clock - (utility.Last[key] or -100) < interval then return end
+			utility.Last[key] = utility.Clock; utility.Pending[key] = true
+			task.spawn(function()
+				local ok, reason = pcall(function()
+					if utility.Alive and aim.alive and localSettings.Utility[key] and players.LocalPlayer.Character == character then action() end
+				end)
+				utility.Pending[key] = nil
+				if not ok then warn("OLO Utility: " .. tostring(reason)) end
+			end)
+		end
+		function utility.Update(dt)
+			utility.Clock += dt
+			local character = players.LocalPlayer.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if not utility.Alive or not aim.alive or not humanoid or humanoid.Health <= 0 or not root then utility.Reset(); return end
+			local state = localSettings.Utility
+			if utility.Humanoid ~= humanoid or not state.WalkSpeed then utility.RestoreSpeed() end
+			if state.WalkSpeed then
+				if not utility.Humanoid then utility.Humanoid = humanoid; utility.OriginalSpeed = humanoid.WalkSpeed
+				elseif humanoid.WalkSpeed ~= utility.AppliedSpeed then utility.OriginalSpeed = humanoid.WalkSpeed end
+				humanoid.WalkSpeed = state.Speed; utility.AppliedSpeed = state.Speed
+			end
+			utility.Water(character, root)
+			if not focused or inputService:GetFocusedTextBox() or macro.Running or macro.Binding then return end
+			if not state.AutoHaki and not state.AutoV3 and not state.AutoV4 then return end
+			if utility.Value(character, "Busy") == true or (tonumber(utility.Value(character, "Stun")) or 0) > 0 then return end
+			local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+			if not remotes then return end
+			if state.AutoHaki and not character:FindFirstChild("HasBuso") then
+				local remote = remotes:FindFirstChild("CommF_")
+				if remote then utility.Request("AutoHaki", 4.5, character, function()
+					if not character:FindFirstChild("HasBuso") then remote:InvokeServer("Buso") end
+				end) end
+			end
+			if state.AutoV3 then
+				local remote = remotes:FindFirstChild("CommE")
+				if remote then utility.Request("AutoV3", 5, character, function() remote:FireServer("ActivateAbility") end) end
+			end
+			if state.AutoV4 and (tonumber(utility.Value(character, "RaceEnergy")) or 0) >= 1 and utility.Value(character, "RaceTransformed") ~= true then
+				utility.Request("AutoV4", 2, character, function()
+					local input = game:GetService("VirtualInputManager")
+					-- Always attempt release, even when key-down raises an executor error.
+					macro.SuppressBind = true
+					local ok, reason = pcall(function() input:SendKeyEvent(true, Enum.KeyCode.Y, false, game) end)
+					pcall(function() input:SendKeyEvent(false, Enum.KeyCode.Y, false, game) end)
+					macro.SuppressBind = nil
+					if not ok then error(reason) end
+				end)
+			end
+		end
+		table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
+			local ok, reason = pcall(utility.Update, dt)
+			if not ok then utility.Reset(); if utility.Error ~= tostring(reason) then warn("OLO Utility: " .. tostring(reason)); utility.Error = tostring(reason) end end
+		end))
+		table.insert(aimConnections, players.LocalPlayer.CharacterRemoving:Connect(utility.Reset))
+		gui.Destroying:Connect(function() utility.Alive = false; utility.Reset() end)
+		-- End Utility controller.
 
 	local flight, flightError
 	local followCollisions = {}
@@ -912,7 +1024,7 @@ local function mount(playerGui, iconId)
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
 		local numeric = key == "Speed"
-		local maxSpeed = group == "AutoFollow" and 400 or 300
+		local maxSpeed = (group == "AutoFollow" or group == "Utility") and 400 or 300
 		local props = {Name = key, BackgroundColor3 = background, BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y)}
 		if not numeric then
@@ -962,6 +1074,7 @@ local function mount(playerGui, iconId)
 				localSettings[group][key] = not localSettings[group][key]
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
 				if group == "AutoFollow" then flightError = nil; stopFlight() end
+				if group == "Utility" then utility.Reset() end
 				if group == "HUD" then refreshHUD() end
 				sync()
 			end)
@@ -1068,6 +1181,7 @@ local function mount(playerGui, iconId)
 			if target ~= nil and (type(target) ~= "number" or target ~= target or target < 0
 				or target > 9007199254740991 or target % 1 ~= 0) then return false end
 		end
+		if value.Utility ~= nil and not utility.Valid(value.Utility) then return false end
 		if value.Macro ~= nil and not macro.Valid(value.Macro) then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
@@ -1112,7 +1226,8 @@ local function mount(playerGui, iconId)
 			local state = combat.GetStatus()
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
-				stopFlight(); macro.Stop(); macro.Binding = nil; localSettings = data.features; flightError = nil
+				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
+					localSettings.Utility = localSettings.Utility or utility.Defaults()
 				localSettings.Macro = macro.Normalize(localSettings.Macro or macro.Defaults())
 				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
 				localSettings.AutoFollow.TargetUserId = localSettings.AutoFollow.TargetUserId or 0
@@ -1229,6 +1344,23 @@ local function mount(playerGui, iconId)
 			table.insert(visualControls, function()
 				followStatus.Text = flightError and ("Fly error: " .. flightError) or (localSettings.AutoFollow.Enabled and "Auto Follow: ON" or "Auto Follow: OFF")
 			end)
+		end},
+		{name = "Utility", title = "Utility", build = function(page)
+			featureStack(page)
+			local intro = featureSection(page, "UtilityIntro", 0)
+			intro.Size = UDim2.new(1, -6, 0, 108)
+			label(intro, "Utility", 0, 28, 20, white, true)
+			label(intro, "Auto Haki maintains Armament Haki. V3 retries when available; V4 activates with a full race meter. Unlocks and server cooldowns still apply. Automatic abilities pause while typing or running a macro.", 34, 74, 14, muted, false)
+			for index, item in ipairs({{"Walk on Water", "WalkOnWater"}, {"Auto Haki", "AutoHaki"}, {"Auto Use V3", "AutoV3"}, {"Auto Use V4", "AutoV4"}}) do
+				local section = featureSection(page, item[2] .. "Section", index)
+				section.Size = UDim2.new(1, -6, 0, 38)
+				localOption(section, item[1], "Utility", item[2], 0)
+			end
+			local section = featureSection(page, "WalkSpeedSection", 5)
+			local enabled = localOption(section, "Walk Speed", "Utility", "WalkSpeed", 0)
+			local options = featureOptions(section, enabled, 46, 120, "Walk Speed")
+			localOption(options, "Speed (studs/s)", "Utility", "Speed", 0)
+			label(options, "Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking pauses during Fly or Auto Follow.", 46, 74, 14, muted, false)
 		end},
 		{name = "Macro", title = "Macro", build = function(page)
 			featureStack(page)

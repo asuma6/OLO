@@ -69,6 +69,148 @@ local game={GetService=function() return {SendKeyEvent=function(_,down,key)
 end} end}
 local function warn() end
 `;
+const utilityController = between(main, '-- Utility controller:', '-- End Utility controller.').replace('-- Utility controller: independent of combat and macro activation.', '');
+const utilityFixture = macroFixture + `
+local macro={}
+localSettings.Fly={Enabled=false}; localSettings.AutoFollow={Enabled=false}
+local vectorMeta={__add=function(a,b) return {X=a.X+b.X,Y=a.Y+b.Y,Z=a.Z+b.Z} end}
+local Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end}
+local root={Position=Vector3.new(4,3,8)}
+local attrs={RaceEnergy=0,RaceTransformed=false}
+character.GetAttribute=function(_,name) return attrs[name] end
+local findChild=character.FindFirstChild
+local hasBuso=false
+character.FindFirstChild=function(self,name)
+ if name=='HumanoidRootPart' then return root end
+ if name=='HasBuso' and hasBuso then return {} end
+ return findChild(self,name)
+end
+humanoid.Parent=character; humanoid.WalkSpeed=24
+local waterHit=nil
+local workspace={Raycast=function(_,origin,direction,params)
+ assert(not params.IgnoreWater and params.FilterDescendantsInstances[1]==character)
+ return waterHit
+end}
+local RaycastParams={new=function() return {} end}
+Enum.Material={Water='Water'}; Enum.RaycastFilterType={Exclude='Exclude'}
+local Instance={new=function()
+ return {Destroy=function(self) self.destroyed=true end}
+end}
+local calls,queue={},{}
+local task={spawn=function(fn) table.insert(queue,fn) end}
+local function flush() local work=queue; queue={}; for _,fn in ipairs(work) do fn() end end
+local remotes={CommF_={InvokeServer=function(_,command) table.insert(calls,command); hasBuso=true end},
+ CommE={FireServer=function(_,command) table.insert(calls,command) end}}
+local remoteFolder={FindFirstChild=function(_,name) return remotes[name] end}
+local originalService=game.GetService
+local inputFails=false
+local yRelease=0
+local gameInput={SendKeyEvent=function(_,down,key)
+ assert(key=='Y' and macro.SuppressBind)
+ if not down then yRelease+=1 end
+ if inputFails and down then error('input blocked') end
+ table.insert(events,{Key=key,Down=down})
+end}
+game.GetService=function(self,name)
+ if name=='ReplicatedStorage' then return {FindFirstChild=function() return remoteFolder end} end
+ if name=='VirtualInputManager' then return gameInput end
+ return originalService(self,name)
+end
+`;
+
+test('Utility: defaults, finite speed limits and strict option validation', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+assert(utility.Valid(localSettings.Utility) and localSettings.Utility.Speed==16)
+for _,key in ipairs({'WalkOnWater','AutoHaki','AutoV3','AutoV4','WalkSpeed'}) do
+ assert(localSettings.Utility[key]==false)
+ localSettings.Utility[key]='yes'; assert(not utility.Valid(localSettings.Utility)); localSettings.Utility[key]=false
+end
+for _,bad in ipairs({0,401,0/0,math.huge,'16'}) do localSettings.Utility.Speed=bad; assert(not utility.Valid(localSettings.Utility)) end
+localSettings.Utility.Speed=400; assert(utility.Valid(localSettings.Utility))
+return true
+`);
+});
+
+test('Utility: walk speed updates, restores baseline and follows respawns', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+local state=localSettings.Utility
+state.WalkSpeed=true; state.Speed=100; utility.Update(0.1); assert(humanoid.WalkSpeed==100)
+state.Speed=400; utility.Update(0.1); assert(humanoid.WalkSpeed==400)
+humanoid.WalkSpeed=32; utility.Update(0.1); assert(humanoid.WalkSpeed==400)
+state.WalkSpeed=false; utility.Update(0.1); assert(humanoid.WalkSpeed==32)
+state.WalkSpeed=true; utility.Update(0.1); humanoid.Health=0; utility.Update(0.1); assert(humanoid.WalkSpeed==32)
+humanoid.Health=100; utility.Update(0.1); assert(humanoid.WalkSpeed==400)
+players.LocalPlayer.CharacterRemoving:Fire(); assert(humanoid.WalkSpeed==32)
+utility.Update(0.1); gui.Destroying:Fire(); assert(humanoid.WalkSpeed==32 and not utility.Alive)
+return true
+`);
+});
+
+test('Utility: water platform follows water only and cleans up for movement conflicts', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.WalkOnWater=true
+utility.Update(0.1); assert(not utility.Platform)
+waterHit={Material='Water',Position={Y=0}}; utility.Update(0.1)
+local platform=utility.Platform
+assert(platform and platform.Anchored and platform.CanCollide and not platform.CanQuery)
+assert(platform.Position.Y==-0.5 and platform.Position.X==4)
+root.Position=Vector3.new(10,3,8); utility.Update(0.1); assert(utility.Platform==platform and platform.Position.X==10)
+waterHit.Material='Ground'; utility.Update(0.1); assert(platform.destroyed and not utility.Platform)
+waterHit.Material='Water'; utility.Update(0.1); localSettings.Fly.Enabled=true; utility.Update(0.1); assert(not utility.Platform)
+localSettings.Fly.Enabled=false; localSettings.AutoFollow.Enabled=true; utility.Update(0.1); assert(not utility.Platform)
+localSettings.AutoFollow.Enabled=false; utility.Update(0.1); assert(utility.Platform)
+localSettings.Utility.WalkOnWater=false; utility.Update(0.1); assert(not utility.Platform)
+return true
+`);
+});
+
+test('Utility: Haki and V3 use independent throttled requests without toggling active Haki', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+local state=localSettings.Utility; state.AutoHaki=true; state.AutoV3=true
+utility.Update(0.1); utility.Update(10); assert(#queue==2); flush()
+assert(#calls==2 and calls[1]=='Buso' and calls[2]=='ActivateAbility')
+utility.Update(0.1); flush(); assert(#calls==3 and calls[3]=='ActivateAbility')
+utility.Update(0.1); flush(); assert(#calls==3)
+hasBuso=false; utility.Update(5); flush(); assert(#calls==5)
+return true
+`);
+});
+
+test('Utility: V4 requires full meter, skips transformed state and releases Y on failure', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.AutoV4=true
+utility.Update(0.1); flush(); assert(#events==0)
+attrs.RaceEnergy=1; attrs.RaceTransformed=true; utility.Update(0.1); flush(); assert(#events==0)
+attrs.RaceTransformed=false; utility.Update(0.1); flush()
+assert(#events==2 and events[1].Down and not events[2].Down and not macro.SuppressBind)
+utility.Update(0.1); flush(); assert(#events==2)
+inputFails=true; utility.Update(2); flush(); assert(yRelease==2 and not macro.SuppressBind and not utility.Pending.AutoV4)
+return true
+`);
+});
+
+test('Utility: automatic skills pause for typing, focus loss, macro, busy and stun', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.AutoV3=true
+for _,set in ipairs({function() typing=true end,function() typing=false; focused=false end,
+ function() focused=true; macro.Running={} end,function() macro.Running=nil; macro.Binding=1 end,
+ function() macro.Binding=nil; busyValue=true end,function() busyValue=false; stunValue=1 end}) do
+ set(); utility.Update(6); flush(); assert(#calls==0)
+end
+stunValue=0; utility.Update(6); flush(); assert(#calls==1)
+return true
+`);
+});
+
+test('Utility: queued requests cancel on disable, respawn or unload', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+localSettings.Utility.AutoV3=true; utility.Update(0.1); localSettings.Utility.AutoV3=false; flush(); assert(#calls==0)
+localSettings.Utility.AutoV3=true; utility.Update(5); players.LocalPlayer.Character={}; flush(); assert(#calls==0)
+players.LocalPlayer.Character=character; utility.Update(5); gui.Destroying:Fire(); flush(); assert(#calls==0)
+return true
+`);
+});
+
 const macroController = between(main, '-- Macro controller:', '-- End Macro controller.').replace('-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.', '');
 
 test("Macro: defaults provide exactly three independent slots with ten configurable steps", async () => {
@@ -774,7 +916,7 @@ local function character()
  local model=Instance.new('Model')
  local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model; root.Position=vector(0,0,0); root.CanCollide=true
  local humanoid=Instance.new('Humanoid'); humanoid.Name='Humanoid'; humanoid.Parent=model
- humanoid.Health=100; humanoid.AutoRotate=true; humanoid.PlatformStand=false
+ humanoid.Health=100; humanoid.AutoRotate=true; humanoid.PlatformStand=false; humanoid.WalkSpeed=16
  function humanoid:ChangeState(state) self.state=state end
  return model,root,humanoid
 end
@@ -843,6 +985,23 @@ speedRow:FindFirstChild('Decrease').Activated:Fire(); assert(speed.Text=='120')
 flyButton.Activated:Fire(); render:Fire(1/60)
 -- Enabled before spawn remains enabled and waits for a character.
 local firstChar,firstRoot,firstHum=character(); player.Character=firstChar
+local utilityPage=body:FindFirstChild('Utility')
+assert(utilityPage and tabs:FindFirstChild('Utility'))
+for _,name in ipairs({'WalkOnWater','AutoHaki','AutoV3','AutoV4'}) do
+ local section=utilityPage:FindFirstChild(name..'Section'); assert(section and section:FindFirstChild(name))
+end
+local walkSection=utilityPage:FindFirstChild('WalkSpeedSection')
+local walkToggle=walkSection:FindFirstChild('WalkSpeed')
+local walkOptions=walkSection:FindFirstChild('FeatureOptions')
+assert(not walkOptions.Visible); walkToggle.MouseButton2Click:Fire(); assert(walkOptions.Visible)
+local walkRow=walkOptions:FindFirstChild('Speed')
+local walkSpeed=walkRow:FindFirstChild('Value'); assert(walkSpeed.Text=='16')
+walkSpeed.Text='9999'; walkSpeed.FocusLost:Fire(); assert(walkSpeed.Text=='400')
+walkToggle.Activated:Fire(); render:Fire(1/60); assert(firstHum.WalkSpeed==400)
+walkRow:FindFirstChild('Decrease').Activated:Fire(); render:Fire(1/60); assert(firstHum.WalkSpeed==390)
+walkToggle.Activated:Fire(); render:Fire(1/60); assert(firstHum.WalkSpeed==16)
+walkSpeed.Text='100'; walkSpeed.FocusLost:Fire()
+assert(requests==0)
 keys.W=true; keys.D=true; render:Fire(1/60)
 local velocity=firstRoot:FindFirstChild('OLOFlyVelocity')
 assert(velocity and math.abs(velocity.VectorVelocity.Magnitude-120)<0.001)
@@ -1232,6 +1391,22 @@ encodedValues[tonumber(languageText)].language='invalid'; Config.ESP.MaxDistance
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 encodedValues[tonumber(languageText)].language='en'; loadConfig.Activated:Fire()
 assert(Config.ESP.MaxDistance==3250)
+-- Utility settings round-trip and legacy files acquire disabled defaults.
+walkToggle.Activated:Fire(); saveConfig.Activated:Fire()
+local utilityText=shared.__OLOConfigs['OLO-config-12345.json']
+local utilitySaved=encodedValues[tonumber(utilityText)]
+assert(utilitySaved.features.Utility.WalkSpeed and utilitySaved.features.Utility.Speed==100)
+walkSpeed.Text='200'; walkSpeed.FocusLost:Fire(); walkToggle.Activated:Fire()
+loadConfig.Activated:Fire(); render:Fire(1/60); assert(walkSpeed.Text=='100')
+for _,bad in ipairs({0,401,0/0,math.huge,'100'}) do
+ utilitySaved.features.Utility.Speed=bad; Config.ESP.MaxDistance=500
+ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+end
+utilitySaved.features.Utility.Speed=100; utilitySaved.features.Utility.AutoHaki='true'
+Config.ESP.MaxDistance=500; loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+utilitySaved.features.Utility=nil; loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(walkSpeed.Text=='16' and walkToggle:FindFirstChild('Label').Text=='Walk Speed')
+saveConfig.Activated:Fire()
 -- Invalid added options must reject the entire load before runtime settings change.
 local currentText=shared.__OLOConfigs['OLO-config-12345.json']
 encodedValues[tonumber(currentText)].features.Fly.Speed=0/0
