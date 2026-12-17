@@ -329,6 +329,14 @@ local Instance={new=function(class)
  function n:FindFirstChild(name) for _,v in ipairs(self.children) do if v.Name==name and not v.destroyed then return v end end end
  function n:WaitForChild(name) return self:FindFirstChild(name) end
  function n:FindFirstChildOfClass(class) for _,v in ipairs(self.children) do if v.ClassName==class and not v.destroyed then return v end end end
+ function n:IsA(class) return self.ClassName==class or (class=='BasePart' and (self.ClassName=='Part' or self.ClassName=='MeshPart')) end
+ function n:GetDescendants()
+  local result={}
+  for _,child in ipairs(self.children) do
+   if not child.destroyed then table.insert(result,child); for _,descendant in ipairs(child:GetDescendants()) do table.insert(result,descendant) end end
+  end
+  return result
+ end
  function n:IsFocused() return self.focused end
  function n:Destroy() self.destroyed=true; self.Destroying:Fire() end
  setmetatable(n,{__newindex=function(t,k,v)
@@ -400,7 +408,7 @@ end
 local Vector3={new=vector,zero=vector(0,0,0),yAxis=vector(0,1,0)}
 local function character()
  local model=Instance.new('Model')
- local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model; root.Position=vector(0,0,0)
+ local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model; root.Position=vector(0,0,0); root.CanCollide=true
  local humanoid=Instance.new('Humanoid'); humanoid.Name='Humanoid'; humanoid.Parent=model
  humanoid.Health=100; humanoid.AutoRotate=true; humanoid.PlatformStand=false
  function humanoid:ChangeState(state) self.state=state end
@@ -517,7 +525,10 @@ followRow:FindFirstChild('Decrease').Activated:Fire(); assert(followSpeed.Text==
 for _,input in ipairs({'bad','nan','inf'}) do
  followSpeed.Text=input; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='90')
 end
-followSpeed.Text='9999'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='300')
+followSpeed.Text='9999'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='400')
+followRow:FindFirstChild('Increase').Activated:Fire(); assert(followSpeed.Text=='400')
+followSpeed.Text='390'; followSpeed.FocusLost:Fire()
+followRow:FindFirstChild('Increase').Activated:Fire(); assert(followSpeed.Text=='400')
 followSpeed.Text='0'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='1')
 followSpeed.Text='90'; followSpeed.FocusLost:Fire()
 local farChar,farRoot=character(); farRoot.Position=vector(100,0,0)
@@ -528,33 +539,43 @@ followButton.Activated:Fire(); render:Fire(1/60)
 local function followVelocity() return firstRoot:FindFirstChild('OLOFlyVelocity') end
 assert(followVelocity().VectorVelocity.Y==90 and followVelocity().VectorVelocity.X==0)
 assert(firstHum.PlatformStand and requests==0)
+assert(firstRoot.CanCollide==false)
+local accessory=Instance.new('Accessory'); accessory.Parent=player.Character
+local handle=Instance.new('MeshPart'); handle.Parent=accessory; handle.CanCollide=true
+local ghost=Instance.new('Part'); ghost.Parent=player.Character; ghost.CanCollide=false
+render:Fire(1/60); assert(not handle.CanCollide and not ghost.CanCollide)
+followSpeed.Text='400'; followSpeed.FocusLost:Fire(); nearRoot.Position=vector(0,1000,0); farRoot.Position=vector(2000,0,0)
+render:Fire(1/60); assert(followVelocity().VectorVelocity.Y==400)
+followSpeed.Text='90'; followSpeed.FocusLost:Fire(); nearRoot.Position=vector(0,30,0); farRoot.Position=vector(100,0,0)
 nearHum.Health=0; render:Fire(1/60)
 assert(followVelocity().VectorVelocity.X==90)
 nearHum.Health=100; nearRoot.Position=vector(0,0,5.5); render:Fire(1/60)
 assert(math.abs(followVelocity().VectorVelocity.Z-30)<0.001)
 nearRoot.Position=vector(0,0,5); render:Fire(1/60)
 assert(followVelocity().VectorVelocity.Magnitude==0)
+assert(firstRoot.CanCollide and handle.CanCollide and not ghost.CanCollide)
 nearRoot.Position=vector(0,0,0); render:Fire(1/60)
 assert(followVelocity().VectorVelocity.Magnitude==0)
 nearRoot.Position=vector(0,30,0); typing={}; render:Fire(1/60)
-assert(followVelocity().VectorVelocity.Magnitude==0)
+assert(followVelocity().VectorVelocity.Magnitude==0 and firstRoot.CanCollide)
 typing=nil; render:Fire(1/60); inputService.WindowFocusReleased:Fire()
-assert(followVelocity().VectorVelocity.Magnitude==0)
+assert(followVelocity().VectorVelocity.Magnitude==0 and firstRoot.CanCollide)
 render:Fire(1/60); assert(followVelocity().VectorVelocity.Magnitude==0)
 inputService.WindowFocused:Fire(); render:Fire(1/60); assert(followVelocity().VectorVelocity.Y==90)
 -- Manual Fly wins when both are enabled and Auto Follow resumes when it ends.
 keys={W=true}; flyButton.Activated:Fire(); render:Fire(1/60)
 assert(followVelocity().VectorVelocity.Z==-120 and followVelocity().VectorVelocity.Y==0)
+assert(firstRoot.CanCollide and handle.CanCollide and not ghost.CanCollide)
 flyButton.Activated:Fire(); render:Fire(1/60); assert(followVelocity().VectorVelocity.Y==90)
 roster={player}; render:Fire(1/60)
-assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand)
+assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand and firstRoot.CanCollide)
 roster={player,nearPlayer}; render:Fire(1/60); assert(followVelocity())
-firstHum.Health=0; render:Fire(1/60); assert(not followVelocity())
+firstHum.Health=0; render:Fire(1/60); assert(not followVelocity() and firstRoot.CanCollide)
 firstHum.Health=100; render:Fire(1/60); assert(followVelocity())
-player.CharacterRemoving:Fire(); assert(not followVelocity() and firstHum.AutoRotate)
+player.CharacterRemoving:Fire(); assert(not followVelocity() and firstHum.AutoRotate and firstRoot.CanCollide)
 player.Character,firstRoot,firstHum=character(); render:Fire(1/60); assert(followVelocity())
 followButton.Activated:Fire()
-assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand)
+assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand and firstRoot.CanCollide)
 roster={player}; keys={}
 assert(requests==0 and not Config.Silent.Enabled)
 local hudSection=body:FindFirstChild('Visuals'):FindFirstChild('HUDSection')
@@ -749,7 +770,12 @@ assert(followSaved.features.AutoFollow.Enabled and followSaved.features.AutoFoll
 followButton.Activated:Fire(); followSpeed.Text='30'; followSpeed.FocusLost:Fire()
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='90' and speed.Text=='120')
-for _,bad in ipairs({0,301,0/0,math.huge,'60'}) do
+followSaved.features.AutoFollow.Speed=400; loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(followSpeed.Text=='400' and speed.Text=='120')
+saveConfig.Activated:Fire()
+assert(encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])].features.AutoFollow.Speed==400)
+shared.__OLOConfigs['OLO-config-12345.json']=followText
+for _,bad in ipairs({0,401,0/0,math.huge,'60'}) do
  followSaved.features.AutoFollow.Speed=bad; Config.ESP.MaxDistance=500
  loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 end

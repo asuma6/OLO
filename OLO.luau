@@ -489,7 +489,24 @@ local function mount(playerGui, iconId)
 		Wallpaper = {Enabled = false, Image = "", Opacity = 0.5}}
 	local focused = true
 	local flight, flightError
+	local followCollisions = {}
+	local function restoreFollowCollisions()
+		for part, canCollide in pairs(followCollisions) do
+			if part.Parent then part.CanCollide = canCollide end
+		end
+		table.clear(followCollisions)
+	end
+	local function updateFollowCollisions(character, active)
+		if not active then restoreFollowCollisions(); return end
+		for _, part in ipairs(character:GetDescendants()) do
+			if part:IsA("BasePart") then
+				if followCollisions[part] == nil then followCollisions[part] = part.CanCollide end
+				part.CanCollide = false
+			end
+		end
+	end
 	local function stopFlight()
+		restoreFollowCollisions()
 		if not flight then return end
 		local old = flight
 		flight = nil
@@ -565,11 +582,13 @@ local function mount(playerGui, iconId)
 			if direction.Magnitude > 1 then direction = direction.Unit end
 			direction *= localSettings.Fly.Speed
 		end
+		updateFollowCollisions(character, following and direction.Magnitude > 0)
 		flight.velocity.VectorVelocity = direction
 		flight.orientation.CFrame = camera.CFrame.Rotation
 	end
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
 		focused = false
+		restoreFollowCollisions()
 		if flight then flight.velocity.VectorVelocity = Vector3.zero end
 	end))
 	table.insert(aimConnections, inputService.WindowFocused:Connect(function() focused = true end))
@@ -680,6 +699,7 @@ local function mount(playerGui, iconId)
 	local function localOption(page, title, group, key, y)
 		-- A numeric editor must not sit inside an interactive toggle that can consume its clicks.
 		local numeric = key == "Speed"
+		local maxSpeed = group == "AutoFollow" and 400 or 300
 		local props = {Name = key, BackgroundColor3 = background, BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, 38), Position = UDim2.fromOffset(0, y)}
 		if not numeric then
@@ -708,7 +728,7 @@ local function mount(playerGui, iconId)
 			value.FocusLost:Connect(function()
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
-					localSettings[group][key] = math.clamp(math.floor(number + 0.5), 1, 300)
+					localSettings[group][key] = math.clamp(math.floor(number + 0.5), 1, maxSpeed)
 				end
 				editing = false
 				-- Commit even if IsFocused still reports true during the FocusLost callback.
@@ -720,7 +740,7 @@ local function mount(playerGui, iconId)
 					TextColor3 = accent, BackgroundTransparency = 1, ZIndex = 2,
 					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
 				step.Activated:Connect(function()
-					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, 1, 300)
+					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, 1, maxSpeed)
 					value.Text = tostring(localSettings[group][key])
 				end)
 			end
@@ -763,7 +783,7 @@ local function mount(playerGui, iconId)
 		if value.AutoFollow ~= nil then
 			local follow = value.AutoFollow
 			if type(follow) ~= "table" or type(follow.Enabled) ~= "boolean" or type(follow.Speed) ~= "number"
-				or follow.Speed ~= follow.Speed or follow.Speed < 1 or follow.Speed > 300 then return false end
+				or follow.Speed ~= follow.Speed or follow.Speed < 1 or follow.Speed > 400 then return false end
 		end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
