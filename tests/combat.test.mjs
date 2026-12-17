@@ -500,6 +500,7 @@ local Vector2={zero={}}
 local vectorMeta={}
 local function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end
 vectorMeta.__add=function(a,b) return vector(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
+vectorMeta.__sub=function(a,b) return vector(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
 vectorMeta.__mul=function(a,b) return vector(a.X*b,a.Y*b,a.Z*b) end
 vectorMeta.__index=function(v,k)
  local magnitude=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
@@ -509,7 +510,7 @@ end
 local Vector3={new=vector,zero=vector(0,0,0),yAxis=vector(0,1,0)}
 local function character()
  local model=Instance.new('Model')
- local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model
+ local root=Instance.new('Part'); root.Name='HumanoidRootPart'; root.Parent=model; root.Position=vector(0,0,0)
  local humanoid=Instance.new('Humanoid'); humanoid.Name='Humanoid'; humanoid.Parent=model
  humanoid.Health=100; humanoid.AutoRotate=true; humanoid.PlatformStand=false
  function humanoid:ChangeState(state) self.state=state end
@@ -620,6 +621,61 @@ player.Character,firstRoot,firstHum=character(); render:Fire(1/60)
 flyButton.Activated:Fire()
 assert(firstHum.AutoRotate and not firstHum.PlatformStand and not firstRoot:FindFirstChild('OLOFlyVelocity'))
 assert(requests==0 and not Config.Silent.Enabled)
+-- Auto Follow has its own numeric options and never enables the combat runtime.
+local followSection=body:FindFirstChild('Combat'):FindFirstChild('AutoFollowSection')
+local followButton=followSection:FindFirstChild('Enabled')
+local followOptions=followSection:FindFirstChild('FeatureOptions')
+assert(not followOptions.Visible)
+followButton.MouseButton2Click:Fire(); assert(followOptions.Visible)
+local followRow=followOptions:FindFirstChild('Speed')
+local followSpeed=followRow:FindFirstChild('Value')
+assert(followSpeed.Text=='60')
+followSpeed.Text='90'; followSpeed.FocusLost:Fire()
+followRow:FindFirstChild('Increase').Activated:Fire(); assert(followSpeed.Text=='100' and speed.Text=='120')
+followRow:FindFirstChild('Decrease').Activated:Fire(); assert(followSpeed.Text=='90')
+for _,input in ipairs({'bad','nan','inf'}) do
+ followSpeed.Text=input; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='90')
+end
+followSpeed.Text='9999'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='300')
+followSpeed.Text='0'; followSpeed.FocusLost:Fire(); assert(followSpeed.Text=='1')
+followSpeed.Text='90'; followSpeed.FocusLost:Fire()
+local farChar,farRoot=character(); farRoot.Position=vector(100,0,0)
+local nearChar,nearRoot,nearHum=character(); nearRoot.Position=vector(0,30,0)
+local farPlayer={Character=farChar}; local nearPlayer={Character=nearChar}
+roster={player,farPlayer,nearPlayer,{}}
+followButton.Activated:Fire(); render:Fire(1/60)
+local function followVelocity() return firstRoot:FindFirstChild('OLOFlyVelocity') end
+assert(followVelocity().VectorVelocity.Y==90 and followVelocity().VectorVelocity.X==0)
+assert(firstHum.PlatformStand and requests==0)
+nearHum.Health=0; render:Fire(1/60)
+assert(followVelocity().VectorVelocity.X==90)
+nearHum.Health=100; nearRoot.Position=vector(0,0,5.5); render:Fire(1/60)
+assert(math.abs(followVelocity().VectorVelocity.Z-30)<0.001)
+nearRoot.Position=vector(0,0,5); render:Fire(1/60)
+assert(followVelocity().VectorVelocity.Magnitude==0)
+nearRoot.Position=vector(0,0,0); render:Fire(1/60)
+assert(followVelocity().VectorVelocity.Magnitude==0)
+nearRoot.Position=vector(0,30,0); typing={}; render:Fire(1/60)
+assert(followVelocity().VectorVelocity.Magnitude==0)
+typing=nil; render:Fire(1/60); inputService.WindowFocusReleased:Fire()
+assert(followVelocity().VectorVelocity.Magnitude==0)
+render:Fire(1/60); assert(followVelocity().VectorVelocity.Magnitude==0)
+inputService.WindowFocused:Fire(); render:Fire(1/60); assert(followVelocity().VectorVelocity.Y==90)
+-- Manual Fly wins when both are enabled and Auto Follow resumes when it ends.
+keys={W=true}; flyButton.Activated:Fire(); render:Fire(1/60)
+assert(followVelocity().VectorVelocity.Z==-120 and followVelocity().VectorVelocity.Y==0)
+flyButton.Activated:Fire(); render:Fire(1/60); assert(followVelocity().VectorVelocity.Y==90)
+roster={player}; render:Fire(1/60)
+assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand)
+roster={player,nearPlayer}; render:Fire(1/60); assert(followVelocity())
+firstHum.Health=0; render:Fire(1/60); assert(not followVelocity())
+firstHum.Health=100; render:Fire(1/60); assert(followVelocity())
+player.CharacterRemoving:Fire(); assert(not followVelocity() and firstHum.AutoRotate)
+player.Character,firstRoot,firstHum=character(); render:Fire(1/60); assert(followVelocity())
+followButton.Activated:Fire()
+assert(not followVelocity() and firstHum.AutoRotate and not firstHum.PlatformStand)
+roster={player}; keys={}
+assert(requests==0 and not Config.Silent.Enabled)
 local hudSection=body:FindFirstChild('Visuals'):FindFirstChild('HUDSection')
 local hudButton=hudSection:FindFirstChild('Enabled')
 local hudOptions=hudSection:FindFirstChild('FeatureOptions')
@@ -720,6 +776,8 @@ languageButton.Activated:Fire(); render:Fire(1/60)
 assert(languageButton.Text=='言語: 日本語' and tabs:FindFirstChild('Home').Text=='ホーム')
 assert(runtimeCaption.Text=='固定する対象' and runtimeValue.Text=='常時' and Config.Silent.Mode=='Always')
 assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
+assert(followOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='速度（studs/秒）')
+assert(followSection:FindFirstChild('OptionsHint').Text=='自動追尾を右クリックしてオプションを開閉します。')
 assert(visual:FindFirstChild('OptionsHint').Text=='プレイヤーESPを右クリックしてオプションを開閉します。')
 local lateCaption=Instance.new('TextLabel'); lateCaption.Text='Predict X'
 ScreenGui.DescendantAdded:Fire(lateCaption); assert(lateCaption.Text=='X方向の予測')
@@ -809,7 +867,27 @@ auraButton.Activated:Fire(); loadConfig.Activated:Fire(); render:Fire(1/60); ren
 assert(auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Waiting for Buddha transformation')
 encodedValues[tonumber(auraText)].features.MegaAura.Enabled='true'; Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+-- Auto Follow round-trips without changing Fly speed and validates atomically.
+Config.ESP.MaxDistance=3250
+followButton.Activated:Fire(); saveConfig.Activated:Fire()
+local followText=shared.__OLOConfigs['OLO-config-12345.json']
+local followSaved=encodedValues[tonumber(followText)]
+assert(followSaved.features.AutoFollow.Enabled and followSaved.features.AutoFollow.Speed==90)
+followButton.Activated:Fire(); followSpeed.Text='30'; followSpeed.FocusLost:Fire()
+loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(followSpeed.Text=='90' and speed.Text=='120')
+for _,bad in ipairs({0,301,0/0,math.huge,'60'}) do
+ followSaved.features.AutoFollow.Speed=bad; Config.ESP.MaxDistance=500
+ loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+end
+followSaved.features.AutoFollow.Speed=90; followSaved.features.AutoFollow.Enabled='true'
+loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
+followSaved.features.AutoFollow=nil
+loadConfig.Activated:Fire(); render:Fire(1/60)
+assert(Config.ESP.MaxDistance==3250 and followSpeed.Text=='60')
+assert(not firstRoot:FindFirstChild('OLOFlyVelocity'))
 -- Existing configurations without Mega Aura load it disabled.
+shared.__OLOConfigs['OLO-config-12345.json']=auraText
 encodedValues[tonumber(auraText)].features.MegaAura=nil
 loadConfig.Activated:Fire(); render:Fire(1/60); render:Fire(1/60)
 assert(Config.ESP.MaxDistance==3250 and auraOptions:FindFirstChild('MegaAuraStatus').Text=='Mega Aura: Disabled')
@@ -844,6 +922,10 @@ assert(firstHum.AutoRotate)
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(not firstHum.AutoRotate and firstRoot:FindFirstChild('OLOFlyVelocity'))
 saved=panel.Position
+-- Unloading during pursuit restores the humanoid and removes the shared actuator.
+flyButton.Activated:Fire(); followButton.Activated:Fire(); roster={player,nearPlayer}
+inputService.WindowFocused:Fire(); render:Fire(1/60)
+assert(firstRoot:FindFirstChild('OLOFlyVelocity') and not firstHum.AutoRotate)
 gui:Destroy(); assert(not alive and firstHum.AutoRotate and not firstRoot:FindFirstChild('OLOFlyVelocity'))
 inputService.InputChanged:Fire(mouse('MouseMovement',100,100)); assert(panel.Position==saved)
 -- Thumbnail failures stay visible; a late completion never updates a destroyed GUI.

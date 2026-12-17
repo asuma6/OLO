@@ -33,6 +33,8 @@ local function mount(playerGui, iconId)
 		["3D Prediction"]="3D予測", ["Combat Settings"]="戦闘の詳細設定",
 		["Combat runtime not loaded."]="戦闘機能は未読込です。",
 		["Configure targets, prediction and keybinds in Combat Settings. Player ESP is in Visual. Changes apply immediately."]="戦闘の詳細設定で対象・予測・キーを設定できます。プレイヤーESPは表示タブにあります。変更は即座に反映されます。",
+		["Auto Follow"]="自動追尾",
+		["Follow the nearest living player. Stop 5 studs away. Fly takes priority. Speed: 1 to 300 studs/s."]="最も近い生存プレイヤーを追尾。5 studs手前で停止。飛行を優先。速度: 1〜300 studs/秒。",
 		["Speed (studs/s)"]="速度（studs/秒）",
 		["WASD: move with the camera. Space: up. Left Ctrl: down. Speed: 1 to 300 studs/s."]="WASD: カメラ方向へ移動。Space: 上昇。左Ctrl: 下降。速度: 1〜300 studs/秒。",
 		["Save / Load Configuration"]="設定の保存・読み込み", ["Save Config"]="設定を保存", ["Load Config"]="設定を読み込む",
@@ -115,7 +117,7 @@ local function mount(playerGui, iconId)
 		local key, value = text:match("^(.-): (.*)$")
 		local fields = {Target="対象", Active="動作", State="状態", Tool="装備", Mouse="マウス", Hooks="フック数", Errors="エラー数",
 			["Last error"]="最後のエラー", ["Load failed"]="読込失敗", ["Fly error"]="飛行エラー", Fly="飛行", ["Player ESP"]="プレイヤーESP",
-			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Mega Aura"]="Mega Aura",
+			["Silent Aim"]="照準補正", ["3D Prediction"]="3D予測", ["Mega Aura"]="Mega Aura", ["Auto Follow"]="自動追尾",
 			File="ファイル", ["User ID"]="ユーザーID", Ping="通信遅延", ["Cannot load configuration"]="設定を読み込めません"}
 		if key and fields[key] then
 			local raw = key == "Target" or key == "Tool" or key == "File" or key == "Last error" or key == "Load failed" or key == "Fly error"
@@ -471,6 +473,7 @@ local function mount(playerGui, iconId)
 	local players = game:GetService("Players")
 	local localSettings = {Fly = {Enabled = false, Speed = 60},
 		MegaAura = {Enabled = false},
+		AutoFollow = {Enabled = false, Speed = 60},
 		HUD = {Enabled = false, FPS = true, Ping = true, PlayerList = true}}
 
 	local focused = true
@@ -648,14 +651,34 @@ local function mount(playerGui, iconId)
 			end
 		end
 	end
-	local function updateFlight()
+	-- Auto Follow shares the flight actuator; manual Fly has priority.
+	local function followOffset(root)
+		local nearest, distance
+		for _, player in ipairs(players:GetPlayers()) do
+			if player ~= players.LocalPlayer then
+				local character = player.Character
+				local target = character and character:FindFirstChild("HumanoidRootPart")
+				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				if target and humanoid and humanoid.Health > 0 then
+					local offset = target.Position - root.Position
+					local length = offset.Magnitude
+					if not distance or length < distance then nearest, distance = offset, length end
+				end
+			end
+		end
+		return nearest
+	end
+	local function updateFlight(dt)
 		local character = players.LocalPlayer.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local camera = workspace.CurrentCamera
-		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not localSettings.Fly.Enabled
+		local following = localSettings.AutoFollow and localSettings.AutoFollow.Enabled and not localSettings.Fly.Enabled
+		local offset = following and root and followOffset(root)
+		local moving = localSettings.Fly.Enabled or (following and offset ~= nil and offset ~= false)
+		if flight and (flight.root ~= root or flight.humanoid ~= humanoid or not moving
 			or not humanoid or humanoid.Health <= 0 or not camera) then stopFlight() end
-		if not localSettings.Fly.Enabled or not root or not humanoid or humanoid.Health <= 0 or not camera then return end
+		if not moving or not root or not humanoid or humanoid.Health <= 0 or not camera then return end
 		if not flight then
 			-- Track every object before setting properties so a failed setup is also cleaned up.
 			flight = {root = root, humanoid = humanoid, autoRotate = humanoid.AutoRotate,
@@ -673,13 +696,24 @@ local function mount(playerGui, iconId)
 		end
 		local direction = Vector3.zero
 		if focused and not inputService:GetFocusedTextBox() then
-			local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
-			direction = camera.CFrame.LookVector * (down(Enum.KeyCode.W) - down(Enum.KeyCode.S))
-				+ camera.CFrame.RightVector * (down(Enum.KeyCode.D) - down(Enum.KeyCode.A))
-				+ Vector3.yAxis * (down(Enum.KeyCode.Space) - down(Enum.KeyCode.LeftControl))
+			if following then
+				local distance = offset.Magnitude
+				-- Stop five studs away and cap the final step to avoid overshooting.
+				if distance > 5 then
+					direction = offset.Unit * math.min(localSettings.AutoFollow.Speed, (distance - 5) / math.max(dt or 1 / 60, 0.001))
+				end
+			else
+				local function down(key) return inputService:IsKeyDown(key) and 1 or 0 end
+				direction = camera.CFrame.LookVector * (down(Enum.KeyCode.W) - down(Enum.KeyCode.S))
+					+ camera.CFrame.RightVector * (down(Enum.KeyCode.D) - down(Enum.KeyCode.A))
+					+ Vector3.yAxis * (down(Enum.KeyCode.Space) - down(Enum.KeyCode.LeftControl))
+			end
 		end
-		if direction.Magnitude > 1 then direction = direction.Unit end
-		flight.velocity.VectorVelocity = direction * localSettings.Fly.Speed
+		if not following then
+			if direction.Magnitude > 1 then direction = direction.Unit end
+			direction *= localSettings.Fly.Speed
+		end
+		flight.velocity.VectorVelocity = direction
 		flight.orientation.CFrame = camera.CFrame.Rotation
 	end
 	table.insert(aimConnections, inputService.WindowFocusReleased:Connect(function()
@@ -753,9 +787,10 @@ local function mount(playerGui, iconId)
 	end))
 	local elapsed, frames = 0, 0
 	table.insert(aimConnections, runService.RenderStepped:Connect(function(dt)
-		local ok, reason = pcall(updateFlight)
+		local ok, reason = pcall(updateFlight, dt)
 		if not ok then
-			localSettings.Fly.Enabled = false; flightError = tostring(reason); stopFlight()
+			localSettings.Fly.Enabled = false; localSettings.AutoFollow.Enabled = false
+			flightError = tostring(reason); stopFlight()
 		end
 		local auraOK, auraReason = pcall(updateAura, os.clock())
 		if not auraOK then
@@ -807,11 +842,11 @@ local function mount(playerGui, iconId)
 			value.FocusLost:Connect(function()
 				local number = tonumber(value.Text)
 				if number and number == number and math.abs(number) < math.huge then
-					localSettings.Fly.Speed = math.clamp(math.floor(number + 0.5), 1, 300)
+					localSettings[group][key] = math.clamp(math.floor(number + 0.5), 1, 300)
 				end
 				editing = false
 				-- Commit even if IsFocused still reports true during the FocusLost callback.
-				value.Text = tostring(localSettings.Fly.Speed)
+				value.Text = tostring(localSettings[group][key])
 			end)
 			for index, delta in ipairs({-10, 10}) do
 				local step = create("TextButton", button, {Name = delta < 0 and "Decrease" or "Increase",
@@ -819,14 +854,15 @@ local function mount(playerGui, iconId)
 					TextColor3 = accent, BackgroundTransparency = 1, ZIndex = 2,
 					Size = UDim2.fromOffset(38, 38), Position = UDim2.new(1, -86 + (index - 1) * 42, 0, 0)})
 				step.Activated:Connect(function()
-					localSettings.Fly.Speed = math.clamp(localSettings.Fly.Speed + delta, 1, 300)
-					value.Text = tostring(localSettings.Fly.Speed)
+					localSettings[group][key] = math.clamp(localSettings[group][key] + delta, 1, 300)
+					value.Text = tostring(localSettings[group][key])
 				end)
 			end
 		else
 			button.Activated:Connect(function()
 				localSettings[group][key] = not localSettings[group][key]
 				if group == "Fly" then flightError = nil; if not localSettings.Fly.Enabled then stopFlight() end end
+				if group == "AutoFollow" then flightError = nil; stopFlight() end
 				if group == "MegaAura" then
 					auraError = nil
 					if not localSettings.MegaAura.Enabled then stopAura(); auraState = "Disabled" end
@@ -862,6 +898,11 @@ local function mount(playerGui, iconId)
 		if type(value) ~= "table" or type(value.Fly) ~= "table" or type(value.HUD) ~= "table" then return false end
 		if type(value.Fly.Enabled) ~= "boolean" or type(value.Fly.Speed) ~= "number"
 			or value.Fly.Speed ~= value.Fly.Speed or value.Fly.Speed < 1 or value.Fly.Speed > 300 then return false end
+		if value.AutoFollow ~= nil then
+			local follow = value.AutoFollow
+			if type(follow) ~= "table" or type(follow.Enabled) ~= "boolean" or type(follow.Speed) ~= "number"
+				or follow.Speed ~= follow.Speed or follow.Speed < 1 or follow.Speed > 300 then return false end
+		end
 		if value.MegaAura ~= nil and (type(value.MegaAura) ~= "table" or type(value.MegaAura.Enabled) ~= "boolean") then return false end
 		for _, key in ipairs({"Enabled", "FPS", "Ping", "PlayerList"}) do
 			if type(value.HUD[key]) ~= "boolean" then return false end
@@ -907,6 +948,7 @@ local function mount(playerGui, iconId)
 			if data.features then
 				stopFlight(); stopAura(); localSettings = data.features; flightError = nil; auraError = nil
 				localSettings.MegaAura = localSettings.MegaAura or {Enabled = false}
+				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
 			end
 			panelMoved = true
 			clampPosition(panel, data.window.x, data.window.y)
@@ -1024,7 +1066,16 @@ local function mount(playerGui, iconId)
 			table.insert(visualControls, function()
 				status.Text = flightError and ("Fly error: " .. flightError) or (localSettings.Fly.Enabled and "Fly: ON" or "Fly: OFF")
 			end)
-			local aura = featureSection(page, "MegaAuraSection", 3)
+			local follow = featureSection(page, "AutoFollowSection", 3)
+			local followButton = localOption(follow, "Auto Follow", "AutoFollow", "Enabled", 0)
+			local followOptions = featureOptions(follow, followButton, 46, 176, "Auto Follow")
+			localOption(followOptions, "Speed (studs/s)", "AutoFollow", "Speed", 0)
+			label(followOptions, "Follow the nearest living player. Stop 5 studs away. Fly takes priority. Speed: 1 to 300 studs/s.", 46, 92, 14, muted, false)
+			local followStatus = label(followOptions, "", 138, 32, 14, muted, false)
+			table.insert(visualControls, function()
+				followStatus.Text = flightError and ("Fly error: " .. flightError) or (localSettings.AutoFollow.Enabled and "Auto Follow: ON" or "Auto Follow: OFF")
+			end)
+			local aura = featureSection(page, "MegaAuraSection", 4)
 			local auraButton = localOption(aura, "Mega Aura", "MegaAura", "Enabled", 0)
 			local auraOptions = featureOptions(aura, auraButton, 46, 140, "Mega Aura")
 			label(auraOptions, "Buddha transformation only. Equip Melee or Sword. Attack range: 1000 studs (client request; server limits still apply).", 0, 76, 14, muted, false)
