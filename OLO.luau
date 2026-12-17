@@ -1,7 +1,7 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.25"
+local VERSION = "v0.0.26"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
@@ -19,7 +19,7 @@ local function mount(playerGui, iconId)
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
 		["Walk on Water"]="水上歩行", ["Auto Haki"]="覇気を自動使用", ["Auto Use V3"]="V3を自動使用", ["Auto Use V4"]="V4を自動使用", ["Walk Speed"]="歩行速度",
 		["Auto Haki maintains Armament Haki. V3 retries when available; V4 activates with a full race meter. Unlocks and server cooldowns still apply. Automatic abilities pause while typing or running a macro."]="武装色の覇気を維持。V3は使用可能になると再発動し、V4はゲージ満タン時に発動します。解放条件・クールダウンは必要です。文字入力中・マクロ実行中は自動発動を停止します。",
-		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water and WaterBase ocean surfaces, and pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。Terrainの水・WaterBaseの海面に対応。飛行・自動追尾中は水上歩行を停止します。",
+		["Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water, WaterBase and Map/WaterBase-Plane oceans, and pauses during Fly or Auto Follow."]="歩行速度: 1〜400 studs/秒。初期値: 16。OFFで元の速度に戻します。Terrainの水・WaterBase・Map/WaterBase-Planeの海面に対応。飛行・自動追尾中は水上歩行を停止します。",
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
 		["Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled."]="各スロットは10枠です。キーをクリックしてZ/X/C/V/Fを選べます。6〜10枠は初期状態ではOFFです。",
 		["Key already held"]="同じキーの保持時間が重複しています",
@@ -724,6 +724,11 @@ local function mount(playerGui, iconId)
 		end
 		function utility.ClearWater()
 			if utility.Platform then utility.Platform:Destroy(); utility.Platform = nil end
+			if utility.Ocean and utility.Ocean.Parent then
+				utility.Ocean.Size = utility.OceanSize
+				utility.Ocean.CanCollide = utility.OceanCollide
+			end
+			utility.Ocean, utility.OceanSize, utility.OceanCollide = nil, nil, nil
 			if utility.Swimmer and utility.Swimmer.Parent then
 				utility.Swimmer:SetStateEnabled(Enum.HumanoidStateType.Swimming, utility.SwimmingEnabled)
 			end
@@ -748,15 +753,19 @@ local function mount(playerGui, iconId)
 			-- Cast from above the surface, including when the character is already swimming.
 			local hit = workspace:Raycast(root.Position + Vector3.new(0, 64, 0), Vector3.new(0, -256, 0), params)
 			local surface = hit and hit.Material == Enum.Material.Water and hit.Position.Y
-			-- Blox Fruits oceans can be a non-queryable WaterBase, not Terrain water.
-			local water = utility.WaterBase
+			-- Reference: AGlizipy/VoidPVP Voidm1.lua @ a8f0b98 uses Map/WaterBase-Plane, height 112.
+			local map = workspace:FindFirstChild("Map")
+			local plane = map and map:FindFirstChild("WaterBase-Plane")
+			local water = plane or utility.WaterBase
 			if not water or not water.Parent then
-				water = workspace:FindFirstChild("WaterBase", true); utility.WaterBase = water
+				water = workspace:FindFirstChild("WaterBase", true)
 			end
+			utility.WaterBase = water
 			if not surface and water and water:IsA("BasePart") then
 				local point = water.CFrame:PointToObjectSpace(root.Position)
 				if math.abs(point.X) <= water.Size.X / 2 and math.abs(point.Z) <= water.Size.Z / 2 then
-					local top = water.CFrame:PointToWorldSpace(Vector3.new(point.X, water.Size.Y / 2, point.Z)).Y
+					local height = water == plane and math.max(water.Size.Y, 112) or water.Size.Y
+					local top = water.CFrame:PointToWorldSpace(Vector3.new(point.X, height / 2, point.Z)).Y
 					-- Never place the ocean platform through an island or other solid ground.
 					if not hit or hit.Position.Y <= top then surface = top end
 				end
@@ -768,8 +777,21 @@ local function mount(playerGui, iconId)
 				utility.Swimmer = humanoid
 				utility.SwimmingEnabled = humanoid:GetStateEnabled(Enum.HumanoidStateType.Swimming)
 			end
+			if utility.Ocean and utility.Ocean ~= plane then
+				if utility.Ocean.Parent then
+					utility.Ocean.Size = utility.OceanSize; utility.Ocean.CanCollide = utility.OceanCollide
+				end
+				utility.Ocean, utility.OceanSize, utility.OceanCollide = nil, nil, nil
+			end
+			if water == plane and plane and plane:IsA("BasePart") then
+				if not utility.Ocean then
+					utility.Ocean, utility.OceanSize, utility.OceanCollide = plane, plane.Size, plane.CanCollide
+				end
+				plane.Size = Vector3.new(utility.OceanSize.X, math.max(utility.OceanSize.Y, 112), utility.OceanSize.Z)
+				plane.CanCollide = true
+			end
 			humanoid:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
-			if humanoid:GetState() == Enum.HumanoidStateType.Swimming then
+			if humanoid:GetState() == Enum.HumanoidStateType.Swimming or root.Position.Y < surface then
 				local lift = math.max(0, surface + humanoid.HipHeight + root.Size.Y / 2 - root.Position.Y)
 				root.CFrame += Vector3.new(0, lift, 0)
 				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
@@ -1391,7 +1413,7 @@ local function mount(playerGui, iconId)
 			local enabled = localOption(section, "Walk Speed", "Utility", "WalkSpeed", 0)
 			local options = featureOptions(section, enabled, 46, 120, "Walk Speed")
 			localOption(options, "Speed (studs/s)", "Utility", "Speed", 0)
-			label(options, "Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water and WaterBase ocean surfaces, and pauses during Fly or Auto Follow.", 46, 74, 14, muted, false)
+			label(options, "Walk Speed: 1 to 400 studs/s. Default: 16. Turning it off restores your previous speed. Water walking supports Terrain water, WaterBase and Map/WaterBase-Plane oceans, and pauses during Fly or Auto Follow.", 46, 74, 14, muted, false)
 		end},
 		{name = "Macro", title = "Macro", build = function(page)
 			featureStack(page)

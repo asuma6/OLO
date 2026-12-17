@@ -94,11 +94,18 @@ humanoid.SetStateEnabled=function(_,state,value) assert(state=="Swimming"); swim
 humanoid.GetState=function() return humanoidState end
 humanoid.ChangeState=function(_,state) humanoidState=state end
 local waterHit=nil
-local waterBase=nil
-local workspace={FindFirstChild=function(_,name) assert(name=="WaterBase"); return waterBase end, Raycast=function(_,origin,direction,params)
+local waterBase,waterPlane=nil,nil
+local map={FindFirstChild=function(_,name) assert(name=="WaterBase-Plane"); return waterPlane end}
+local workspace={FindFirstChild=function(_,name) if name=="Map" then return map end; assert(name=="WaterBase"); return waterBase end, Raycast=function(_,origin,direction,params)
  assert(not params.IgnoreWater and params.FilterDescendantsInstances[1]==character)
  return waterHit
 end}
+local function ocean()
+ return {Parent=map,Size=Vector3.new(1000,80,1000),CanCollide=false,
+ IsA=function(_,class) return class=='BasePart' end,
+ CFrame={PointToObjectSpace=function(_,p) return Vector3.new(p.X,p.Y+40,p.Z) end,
+ PointToWorldSpace=function(_,p) return Vector3.new(p.X,p.Y-40,p.Z) end}}
+end
 local RaycastParams={new=function() return {} end}
 Enum.Material={Water='Water'}; Enum.RaycastFilterType={Exclude='Exclude'}
 local Instance={new=function()
@@ -209,6 +216,74 @@ localSettings.Utility.WalkOnWater=true; waterHit={Material='Water',Position={Y=0
 root.Position=Vector3.new(4,100,8); utility.Update(0.1); assert(not utility.Platform)
 root.Position=Vector3.new(4,3,8); utility.Update(0.1); assert(utility.Platform)
 root.Position=Vector3.new(4,-80,8); utility.Update(0.1); assert(not utility.Platform and swimmingEnabled)
+return true
+`);
+});
+
+test('Utility: Map WaterBase-Plane uses expanded ocean height and preserves horizontal size', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+waterPlane=ocean()
+
+localSettings.Utility.WalkOnWater=true
+utility.Update(0.1)
+assert(utility.Platform and utility.Platform.Position.Y==15.5)
+assert(waterPlane.Size.Y==112 and waterPlane.Size.X==1000 and waterPlane.Size.Z==1000 and waterPlane.CanCollide)
+assert(utility.OceanSize.Y==80)
+utility.Update(0.1); assert(utility.OceanSize.Y==80)
+localSettings.Utility.WalkOnWater=false; utility.Update(0.1)
+assert(waterPlane.Size.Y==80 and not waterPlane.CanCollide and not utility.Platform and swimmingEnabled)
+return true
+`);
+});
+
+test('Utility: custom ocean swimming lifts submerged root even without Swimming state', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+waterPlane=ocean()
+
+localSettings.Utility.WalkOnWater=true
+root.Position=Vector3.new(4,-8,8); root.CFrame=Vector3.new(4,-8,8)
+utility.Update(0.1)
+assert(root.CFrame.Y==19 and humanoidState=='GettingUp' and not swimmingEnabled)
+return true
+`);
+});
+
+test('Utility: ocean geometry restores for Fly, Auto Follow, death and lifecycle cleanup', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+waterPlane=ocean()
+
+localSettings.Utility.WalkOnWater=true
+utility.Update(0.1); localSettings.Fly.Enabled=true; utility.Update(0.1); assert(waterPlane.Size.Y==80 and not waterPlane.CanCollide)
+localSettings.Fly.Enabled=false; utility.Update(0.1); localSettings.AutoFollow.Enabled=true; utility.Update(0.1); assert(waterPlane.Size.Y==80)
+localSettings.AutoFollow.Enabled=false; utility.Update(0.1); humanoid.Health=0; utility.Update(0.1); assert(waterPlane.Size.Y==80)
+humanoid.Health=100; utility.Update(0.1); players.LocalPlayer.CharacterRemoving:Fire(); assert(waterPlane.Size.Y==80)
+utility.Update(0.1); gui.Destroying:Fire(); assert(waterPlane.Size.Y==80 and not waterPlane.CanCollide)
+return true
+`);
+});
+
+test('Utility: ocean detection does not expand through ground or outside ocean bounds', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+waterPlane=ocean()
+
+localSettings.Utility.WalkOnWater=true
+waterHit={Material='Ground',Position={Y=20}}; utility.Update(0.1); assert(not utility.Platform and waterPlane.Size.Y==80)
+waterHit=nil; root.Position=Vector3.new(600,3,8); utility.Update(0.1); assert(not utility.Platform and waterPlane.Size.Y==80)
+return true
+`);
+});
+
+test('Utility: replacing ocean plane restores the original and snapshots the new plane', async () => {
+ await checkLuau('utility', utilityFixture + utilityController + `
+waterPlane=ocean()
+
+localSettings.Utility.WalkOnWater=true; utility.Update(0.1)
+local previous=waterPlane; waterPlane=ocean(); waterPlane.Size=Vector3.new(800,90,900); waterPlane.CanCollide=true
+utility.Update(0.1)
+assert(previous.Size.Y==80 and not previous.CanCollide)
+assert(waterPlane.Size.Y==112 and waterPlane.Size.X==800 and waterPlane.Size.Z==900)
+localSettings.Utility.WalkOnWater=false; utility.Update(0.1)
+assert(waterPlane.Size.Y==90 and waterPlane.CanCollide)
 return true
 `);
 });
