@@ -63,12 +63,60 @@ local function warn() end
 `;
 const macroController = between(main, '-- Macro controller:', '-- End Macro controller.').replace('-- Macro controller: Roblox-only input; never sends desktop keys or moves the cursor.', '');
 
-test("Macro: defaults provide exactly three independent slots and five supported keys", async () => {
+test("Macro: defaults provide exactly three independent slots with ten configurable steps", async () => {
   await checkLuau('macro', macroFixture + macroController + `
 assert(#localSettings.Macro==3 and macro.Valid(localSettings.Macro))
 localSettings.Macro[1].Steps[1].At=7
 assert(localSettings.Macro[2].Steps[1].At==0)
 assert(localSettings.Macro[3].Steps[5].Key=='F')
+for _,slot in ipairs(localSettings.Macro) do
+ assert(#slot.Steps==10 and not slot.Steps[10].Enabled)
+end
+return true
+`);
+});
+
+test("Macro: all ten steps execute repeated keys and independent weapon categories", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+weapon('Melee'); weapon('Sword')
+for index=1,3 do
+ localSettings.Macro=macro.Defaults()
+ for order,step in ipairs(localSettings.Macro[index].Steps) do
+  step.Enabled=true; step.Key='Z'; step.At=(order-1)*0.2
+  step.Category=order%2==0 and 'Sword' or 'Melee'
+ end
+ local before=#events
+ macro.Start(index)
+ for order=1,10 do macro.Update(order==1 and 0 or 0.16); macro.Update(0.04) end
+ assert(#events==before+20 and not macro.Running and not next(macro.Held))
+end
+return true
+`);
+});
+
+test("Macro: legacy five-step settings expand without enabling extra actions", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+local slots=macro.Defaults()
+for _,slot in ipairs(slots) do for order=10,6,-1 do table.remove(slot.Steps,order) end end
+slots[1].Bind='K'; slots[1].Steps[2].Key='F'; slots[1].Steps[2].Category='Fruit'
+assert(macro.Valid(slots))
+macro.Normalize(slots)
+assert(macro.Valid(slots) and #slots[1].Steps==10 and slots[1].Bind=='K')
+assert(slots[1].Steps[2].Key=='F' and slots[1].Steps[2].Category=='Fruit')
+for _,slot in ipairs(slots) do for order=6,10 do assert(not slot.Steps[order].Enabled) end end
+slots[1].Steps[11]=slots[1].Steps[10]; assert(not macro.Valid(slots))
+return true
+`);
+});
+
+test("Macro: overlapping repeated keys stop and release the original Hold", async () => {
+  await checkLuau('macro', macroFixture + macroController + `
+for _,step in ipairs(localSettings.Macro[1].Steps) do step.Enabled=false end
+local first=localSettings.Macro[1].Steps[1]; first.Enabled=true; first.Mode='Hold'; first.Duration=1
+local second=localSettings.Macro[1].Steps[10]; second.Enabled=true; second.Key='Z'; second.At=0.2
+macro.Start(1); macro.Update(0); macro.Update(0.2)
+assert(not macro.Running and not next(macro.Held) and #events==2 and not events[2].Down)
+assert(macro.Status=='Key already held')
 return true
 `);
 });
@@ -130,7 +178,7 @@ return true
 
 test("Macro: Tap sends down then up at the configured start time", async () => {
   await checkLuau('macro', macroFixture + macroController + `
-for _,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=s.Key=='Z'; s.At=0.2 end
+for index,s in ipairs(localSettings.Macro[1].Steps) do s.Enabled=index==1; s.At=0.2 end
 macro.Start(1); macro.Update(0.19); assert(#events==0)
 macro.Update(0.01); assert(#events==1 and events[1].Down)
 macro.Update(0.031); assert(#events==2 and not events[2].Down and not macro.Running)
@@ -917,21 +965,37 @@ assert(flyOptions:FindFirstChild('Speed'):FindFirstChild('Label').Text=='Speed (
 -- Macro slots expose independent timing, modes and key bindings.
 local macroPage=body:FindFirstChild('Macro')
 assert(macroPage and tabs:FindFirstChild('Macro'))
-local ms1=macroPage:FindFirstChild('MacroSlot1')
-local ms2=macroPage:FindFirstChild('MacroSlot2')
-local ms3=macroPage:FindFirstChild('MacroSlot3')
-assert(ms1 and ms2 and ms3 and not macroPage:FindFirstChild('MacroSlot4'))
+local slotPages=macroPage:FindFirstChild('SlotPages')
+local slotTabs=macroPage:FindFirstChild('SlotTabs')
+local ms1=slotPages:FindFirstChild('MacroSlot1')
+local ms2=slotPages:FindFirstChild('MacroSlot2')
+local ms3=slotPages:FindFirstChild('MacroSlot3')
+assert(ms1 and ms2 and ms3 and not slotPages:FindFirstChild('MacroSlot4'))
+assert(ms1.Visible and not ms2.Visible and not ms3.Visible)
+for i=1,3 do
+ slotTabs:FindFirstChild('Slot'..i).Activated:Fire()
+ assert(ms1.Visible==(i==1) and ms2.Visible==(i==2) and ms3.Visible==(i==3))
+ local slot=slotPages:FindFirstChild('MacroSlot'..i)
+ for step=1,10 do assert(slot:FindFirstChild('Step'..step)) end
+ assert(not slot:FindFirstChild('Step11'))
+end
+slotTabs:FindFirstChild('Slot1').Activated:Fire()
 local beforeMacroCharacter=player.Character
 player.Character=character()
-for _,key in ipairs({'X','C','V','F'}) do ms1:FindFirstChild(key):FindFirstChild('Enabled').Activated:Fire() end
-local mz=ms1:FindFirstChild('Z')
+for step=2,5 do ms1:FindFirstChild('Step'..step):FindFirstChild('Enabled').Activated:Fire() end
+local mz=ms1:FindFirstChild('Step1')
+local tenth=ms1:FindFirstChild('Step10')
+render:Fire(0)
+assert(tenth:FindFirstChild('Key').Text=='F')
+tenth:FindFirstChild('Key').Activated:Fire(); render:Fire(0)
+assert(tenth:FindFirstChild('Key').Text=='Z')
 render:Fire(0)
 assert(mz:FindFirstChild('Category').Text=='Weapon: Current')
 for _,kind in ipairs({'Melee','Fruit','Sword','Gun','Current'}) do
  mz:FindFirstChild('Category').Activated:Fire(); render:Fire(0)
  assert(mz:FindFirstChild('Category').Text=='Weapon: '..kind)
 end
-assert(ms2:FindFirstChild('Z'):FindFirstChild('Category').Text=='Weapon: Current')
+assert(ms2:FindFirstChild('Step1'):FindFirstChild('Category').Text=='Weapon: Current')
 mz:FindFirstChild('Mode').Activated:Fire()
 mz:FindFirstChild('Duration').Text='0.4'; mz:FindFirstChild('Duration').FocusLost:Fire()
 mz:FindFirstChild('At').Text='0.2'; mz:FindFirstChild('At').FocusLost:Fire()
@@ -956,8 +1020,8 @@ assert(not macroEvents[#macroEvents].down)
 -- Tap and Hold configuration is separate for every key and slot.
 render:Fire(0)
 assert(mz:FindFirstChild('Mode').Text=='Hold')
-assert(ms2:FindFirstChild('Z'):FindFirstChild('Mode').Text=='Tap')
-assert(ms3:FindFirstChild('F'):FindFirstChild('Mode').Text=='Tap')
+assert(ms2:FindFirstChild('Step1'):FindFirstChild('Mode').Text=='Tap')
+assert(ms3:FindFirstChild('Step5'):FindFirstChild('Mode').Text=='Tap')
 player.Character=beforeMacroCharacter
 local saveConfig=configPage:FindFirstChild('SaveConfig')
 local loadConfig=configPage:FindFirstChild('LoadConfig')
@@ -982,6 +1046,8 @@ local macroSaved=encodedValues[tonumber(stored['OLO-config-12345.json'])]
 assert(macroSaved.features.Macro[1].Bind=='K' and macroSaved.features.Macro[1].Steps[1].Mode=='Hold')
 assert(macroSaved.features.Macro[1].Steps[1].At==0.2 and macroSaved.features.Macro[1].Steps[1].Duration==0.4)
 assert(macroSaved.features.Macro[1].Steps[1].Category=='Current')
+assert(#macroSaved.features.Macro[1].Steps==10 and macroSaved.features.Macro[1].Steps[10].Key=='Z')
+assert(not macroSaved.features.Macro[1].Steps[10].Enabled)
 macroSaved.features.Macro[1].Steps[1].Category='Fruit'
 loadConfig.Activated:Fire(); render:Fire(0)
 assert(mz:FindFirstChild('Category').Text=='Weapon: Fruit')

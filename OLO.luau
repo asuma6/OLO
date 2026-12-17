@@ -18,6 +18,8 @@ local function mount(playerGui, iconId)
 	local translations = {
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ",
 		["Slot 1"]="スロット1", ["Slot 2"]="スロット2", ["Slot 3"]="スロット3",
+		["Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled."]="各スロットは10枠です。キーをクリックしてZ/X/C/V/Fを選べます。6〜10枠は初期状態ではOFFです。",
+		["Key already held"]="同じキーの保持時間が重複しています",
 		["Clear bind"]="割り当て解除", ["Run / Stop"]="開始 / 停止", ["Start (s)"]="開始（秒）", ["Hold (s)"]="保持（秒）",
 		Tap="短押し", Running="実行中", ["Input unavailable"]="入力APIが利用できません",
 		Current="現在の装備", Melee="格闘", Fruit="果実", Sword="剣", Gun="銃",
@@ -506,8 +508,9 @@ local function mount(playerGui, iconId)
 		local slots = {}
 		for index = 1, 3 do
 			local slot = {Bind = "", Steps = {}}
-			for order, key in ipairs(macro.Keys) do
-				slot.Steps[order] = {Key = key, Category = "Current", Enabled = true, At = (order - 1) * 0.5, Mode = "Tap", Duration = 0.5}
+			for order = 1, 10 do
+				local key = macro.Keys[(order - 1) % #macro.Keys + 1]
+				slot.Steps[order] = {Key = key, Category = "Current", Enabled = order <= 5, At = (order - 1) * 0.5, Mode = "Tap", Duration = 0.5}
 			end
 			slots[index] = slot
 		end
@@ -517,14 +520,14 @@ local function mount(playerGui, iconId)
 		if type(slots) ~= "table" or #slots ~= 3 then return false end
 		local binds = {}
 		for _, slot in ipairs(slots) do
-			if type(slot) ~= "table" or type(slot.Bind) ~= "string" or type(slot.Steps) ~= "table" or #slot.Steps ~= 5 then return false end
+			if type(slot) ~= "table" or type(slot.Bind) ~= "string" or type(slot.Steps) ~= "table" or (#slot.Steps ~= 5 and #slot.Steps ~= 10) then return false end
 			if slot.Bind ~= "" then
 				local ok, key = pcall(function() return Enum.KeyCode[slot.Bind] end)
 				if not ok or not key or slot.Bind == "Unknown" or slot.Bind == "Escape" or table.find(macro.Keys, slot.Bind) or binds[slot.Bind] then return false end
 				binds[slot.Bind] = true
 			end
 			for index, step in ipairs(slot.Steps) do
-				if type(step) ~= "table" or step.Key ~= macro.Keys[index] or type(step.Enabled) ~= "boolean"
+				if type(step) ~= "table" or not table.find(macro.Keys, step.Key) or type(step.Enabled) ~= "boolean"
 					or (step.Mode ~= "Tap" and step.Mode ~= "Hold")
 					or (step.Category ~= nil and not table.find(macro.Categories, step.Category)) then return false end
 				for _, field in ipairs({"At", "Duration"}) do
@@ -534,6 +537,16 @@ local function mount(playerGui, iconId)
 			end
 		end
 		return true
+	end
+	function macro.Normalize(slots)
+		local defaults = macro.Defaults()
+		for index, slot in ipairs(slots) do
+			for order = #slot.Steps + 1, 10 do
+				slot.Steps[order] = defaults[index].Steps[order]
+				slot.Steps[order].Enabled = false
+			end
+		end
+		return slots
 	end
 	localSettings.Macro = macro.Defaults()
 	function macro.Send(key, down)
@@ -614,6 +627,7 @@ local function mount(playerGui, iconId)
 		running.Time += dt
 		while running.Next <= #running.Events and running.Events[running.Next].At <= running.Time do
 			local event = running.Events[running.Next]
+			if event.Down and macro.Held[event.Key] then macro.Status = "Key already held"; macro.Stop(); return end
 			if event.Down and not macro.Equip(event.Category) then macro.Stop(); return end
 			-- Record before sending so even a partially failed key-down gets a release attempt.
 			if event.Down then macro.Held[event.Key] = true end
@@ -1061,7 +1075,7 @@ local function mount(playerGui, iconId)
 			aim.enabled, aim.prediction = state.Enabled, state.Prediction
 			if data.features then
 				stopFlight(); macro.Stop(); macro.Binding = nil; localSettings = data.features; flightError = nil
-				localSettings.Macro = localSettings.Macro or macro.Defaults()
+				localSettings.Macro = macro.Normalize(localSettings.Macro or macro.Defaults())
 				localSettings.AutoFollow = localSettings.AutoFollow or {Enabled = false, Speed = 60}
 				localSettings.AutoFollow.TargetUserId = localSettings.AutoFollow.TargetUserId or 0
 			end
@@ -1181,10 +1195,11 @@ local function mount(playerGui, iconId)
 		{name = "Macro", title = "Macro", build = function(page)
 			featureStack(page)
 			local intro = featureSection(page, "MacroIntro", 0)
-			intro.Size = UDim2.new(1, -6, 0, 222)
+			intro.Size = UDim2.new(1, -6, 0, 274)
 			label(intro, "Macro", 0, 28, 20, white, true)
 			label(intro, "Roblox-only input, without moving the cursor. Enable Silent Aim separately for aiming. F keeps its existing aim behavior. Times are seconds from macro start; Hold duration is seconds. Tap releases after 0.03 seconds. Press the bound key again to stop.", 34, 116, 14, muted, false)
 			label(intro, "Choose a weapon category for each key. Current keeps your equipped weapon. Missing weapons stop the macro. Schedule different weapons after Hold ends.", 154, 68, 14, muted, false)
+			label(intro, "Each slot has 10 steps. Click a key to choose Z/X/C/V/F. Steps 6-10 start disabled.", 226, 48, 14, muted, false)
 			local function button(parent, name, text, x, y, width, action)
 				local control = create("TextButton", parent, {Name = name, Text = text, TextSize = 13,
 					Font = Enum.Font.GothamMedium, TextColor3 = accent, BackgroundColor3 = background,
@@ -1192,10 +1207,24 @@ local function mount(playerGui, iconId)
 				finish(control, 6); control.Activated:Connect(action)
 				return control
 			end
+			local slotTabs = featureSection(page, "SlotTabs", 1)
+			slotTabs.Size = UDim2.new(1, -6, 0, 36)
+			local slotPages = featureSection(page, "SlotPages", 2)
+			featureStack(slotPages)
+			local slots = {}
+			local function selectSlot(selected)
+				for index, item in ipairs(slots) do
+					item.page.Visible = index == selected
+					item.button.TextColor3 = index == selected and accent or muted
+				end
+				body.CanvasPosition = Vector2.zero
+			end
 			for index = 1, 3 do
 				local slotIndex = index
-				local section = featureSection(page, "MacroSlot" .. index, index)
-				section.Size = UDim2.new(1, -6, 0, 684)
+				local tab = button(slotTabs, "Slot" .. index, "Slot " .. index, (index - 1) / 3, 0, 1 / 3, function() selectSlot(slotIndex) end)
+				local section = featureSection(slotPages, "MacroSlot" .. index, index)
+				slots[index] = {page = section, button = tab}
+				section.Size = UDim2.new(1, -6, 0, 1244)
 				label(section, "Slot " .. index, 0, 28, 18, white, true)
 				local bind = button(section, "Bind", "", 0, 34, 0.5, function() macro.Stop(); macro.Binding = slotIndex end)
 				button(section, "ClearBind", "Clear bind", 0.5, 34, 0.5, function()
@@ -1208,11 +1237,17 @@ local function mount(playerGui, iconId)
 				end)
 				local status = label(section, "Ready", 74, 34, 13, muted, false)
 				status.Position = UDim2.new(0.5, 0, 0, 74); status.Size = UDim2.new(0.5, -6, 0, 34)
-				for order, key in ipairs(macro.Keys) do
+				for order = 1, 10 do
 					local stepIndex = order
-					local row = create("Frame", section, {Name = key, BackgroundTransparency = 1,
+					local row = create("Frame", section, {Name = "Step" .. order, BackgroundTransparency = 1,
 						Position = UDim2.fromOffset(0, 120 + (order - 1) * 112), Size = UDim2.new(1, 0, 0, 108)})
-					label(row, key, 0, 26, 14, white, true).Size = UDim2.new(0.18, 0, 0, 26)
+					local keyButton = button(row, "Key", "", 0, 70, 0.18, function()
+						macro.Stop()
+						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
+						local selected = table.find(macro.Keys, step.Key) or 1
+						step.Key = macro.Keys[selected % #macro.Keys + 1]
+					end)
+					label(row, tostring(order), 0, 26, 14, white, true).Size = UDim2.new(0.18, 0, 0, 26)
 					local enabled = button(row, "Enabled", "", 0, 30, 0.18, function()
 						macro.Stop(); local s = localSettings.Macro[slotIndex].Steps[stepIndex]; s.Enabled = not s.Enabled
 					end)
@@ -1247,6 +1282,7 @@ local function mount(playerGui, iconId)
 					table.insert(visualControls, function()
 						local step = localSettings.Macro[slotIndex].Steps[stepIndex]
 						enabled.Text = step.Enabled and "ON" or "OFF"; mode.Text = step.Mode
+						keyButton.Text = step.Key
 						category.Text = "Weapon: " .. translate(step.Category or "Current")
 						for field, editor in pairs(editors) do
 							if not editor:IsFocused() then editor.Text = tostring(step[field]) end
@@ -1259,6 +1295,7 @@ local function mount(playerGui, iconId)
 					status.Text = macro.Running and (macro.Running.Slot == slotIndex and "Running" or "Ready") or macro.Status
 				end)
 			end
+			selectSlot(1)
 		end},
 		{name = "Settings", title = "Settings", height = 520, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
