@@ -17,9 +17,8 @@ local function mount(playerGui, iconId)
 	local language = "en"
 	local translations = {
 		Home="ホーム", Visual="表示", Combat="戦闘", Settings="設定", Macro="マクロ", Utility="ユーティリティ",
-		["Auto turn Off Camera shake"]="カメラの揺れを自動無効化", ["Auto fast mode"]="自動軽量モード",
+		["Auto turn Off Camera shake"]="カメラの揺れを自動無効化",
 		["Disable camera shake scripts and the game CameraShaker while enabled. Turning off restores changed settings."]="ONの間、カメラ揺れスクリプトとゲームのCameraShakerを停止します。OFFで変更した設定を復元します。",
-		["Reduce local shadows, particles, trails and post-processing. New effects are handled automatically. Turning off restores changed settings."]="影・パーティクル・軌跡・画面効果をローカルで軽減します。追加された効果にも自動適用。OFFで変更した設定を復元します。",
 		["Auto turn on PvP"]="PvPを自動有効化", ["Crosshair Editor"]="クロスヘア編集", ["Auto EZ"]="Auto EZ",
 		Length="長さ", Gap="間隔", Thickness="太さ", Red="赤", Green="緑", Blue="青", ["Opacity (%)"]="不透明度（%）", ["Center Dot"]="中央の点",
 		["Enable PvP when the disabled indicator is visible. Server cooldowns still apply."]="PvP無効の表示がある時に有効化します。サーバーのクールダウンは必要です。",
@@ -713,11 +712,11 @@ local function mount(playerGui, iconId)
 			-- Utility controller: independent of combat and macro activation.
 		local utility = {Clock = 0, Last = {}, Pending = {}, Alive = true}
 		function utility.Defaults()
-			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16, AutoPvP = false, NoCameraShake = false, FastMode = false}
+			return {WalkOnWater = false, AutoHaki = false, AutoV3 = false, AutoV4 = false, WalkSpeed = false, Speed = 16, AutoPvP = false, NoCameraShake = false}
 		end
 		function utility.Valid(value)
 			if type(value) ~= "table" then return false end
-			for _, key in ipairs({"AutoPvP", "NoCameraShake", "FastMode"}) do
+			for _, key in ipairs({"AutoPvP", "NoCameraShake"}) do
 				if value[key] ~= nil and type(value[key]) ~= "boolean" then return false end
 			end
 			for _, key in ipairs({"WalkOnWater", "AutoHaki", "AutoV3", "AutoV4", "WalkSpeed"}) do
@@ -864,7 +863,7 @@ local function mount(playerGui, iconId)
 			end
 		end
 		function utility.RestoreVisuals()
-			utility.RestoreVisualMode("ShakeMode"); utility.RestoreVisualMode("FastModeState")
+			utility.RestoreVisualMode("ShakeMode")
 		end
 		function utility.VisualProperty(mode, object, property, value)
 			local fields = mode.Saved[object]
@@ -895,11 +894,6 @@ local function mount(playerGui, iconId)
 				if object:IsA("LocalScript") and (name == "camerashake" or name == "camerashaker" or name == "screenshake") then
 					utility.VisualProperty(mode, object, "Disabled", true)
 				end
-			elseif object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Beam")
-				or object:IsA("Smoke") or object:IsA("Fire") or object:IsA("Sparkles") or object:IsA("PostEffect") then
-				utility.VisualProperty(mode, object, "Enabled", false)
-			elseif object:IsA("BasePart") then
-				utility.VisualProperty(mode, object, "CastShadow", false)
 			end
 		end
 		function utility.VisualMode(key, enabled, shake)
@@ -907,18 +901,16 @@ local function mount(playerGui, iconId)
 			if utility[key] then return end
 			local mode = {Alive = true, Saved = {}, Connections = {}}
 			utility[key] = mode
-			local roots = shake and {players.LocalPlayer, workspace} or {workspace, game:GetService("Lighting")}
+			local roots = {players.LocalPlayer, workspace}
 			for _, root in ipairs(roots) do
 				table.insert(mode.Connections, root.DescendantAdded:Connect(function(object) utility.VisualObject(mode, object, shake) end))
 				for _, object in ipairs(root:GetDescendants()) do utility.VisualObject(mode, object, shake) end
 			end
-			if not shake then utility.VisualProperty(mode, roots[2], "GlobalShadows", false) end
 		end
 		function utility.Visuals()
 			local state = localSettings.Utility
 			local alive = utility.Alive and aim.alive
 			utility.VisualMode("ShakeMode", alive and state.NoCameraShake, true)
-			utility.VisualMode("FastModeState", alive and state.FastMode, false)
 			local mode = utility.ShakeMode
 			if not mode then return end
 			if mode.Shaker then
@@ -1534,7 +1526,8 @@ local function mount(playerGui, iconId)
 			if data.features then
 				stopFlight(); macro.Stop(); utility.Reset(); macro.Binding = nil; localSettings = data.features; flightError = nil
 					localSettings.Utility = localSettings.Utility or utility.Defaults()
-				for _, key in ipairs({"AutoPvP", "NoCameraShake", "FastMode"}) do
+					localSettings.Utility.FastMode = nil
+				for _, key in ipairs({"AutoPvP", "NoCameraShake"}) do
 						if localSettings.Utility[key] == nil then localSettings.Utility[key] = false end
 					end
 				localSettings.AutoEZ = localSettings.AutoEZ or {Enabled = false}
@@ -1647,6 +1640,10 @@ local function mount(playerGui, iconId)
 			localOption(hudOptions, "FPS Counter", "HUD", "FPS", 0)
 			localOption(hudOptions, "Ping", "HUD", "Ping", 46)
 			localOption(hudOptions, "Player List", "HUD", "PlayerList", 92)
+			local shake = featureSection(page, "NoCameraShakeSection", 3)
+			local shakeButton = localOption(shake, "Auto turn Off Camera shake", "Utility", "NoCameraShake", 0)
+			local shakeOptions = featureOptions(shake, shakeButton, 46, 90, "Auto turn Off Camera shake")
+			label(shakeOptions, "Disable camera shake scripts and the game CameraShaker while enabled. Turning off restores changed settings.", 0, 90, 14, muted, false)
 		end},
 		{name = "Combat", title = "Combat", build = function(page)
 			featureStack(page)
@@ -1700,15 +1697,6 @@ local function mount(playerGui, iconId)
 			local pvpButton = localOption(pvp, "Auto turn on PvP", "Utility", "AutoPvP", 0)
 			local pvpOptions = featureOptions(pvp, pvpButton, 46, 70, "Auto turn on PvP")
 			label(pvpOptions, "Enable PvP when the disabled indicator is visible. Server cooldowns still apply.", 0, 70, 14, muted, false)
-			for index, item in ipairs({
-					{"Auto turn Off Camera shake", "NoCameraShake", "Disable camera shake scripts and the game CameraShaker while enabled. Turning off restores changed settings."},
-					{"Auto fast mode", "FastMode", "Reduce local shadows, particles, trails and post-processing. New effects are handled automatically. Turning off restores changed settings."},
-				}) do
-					local section = featureSection(page, item[2] .. "Section", 8 + index)
-					local button = localOption(section, item[1], "Utility", item[2], 0)
-					local options = featureOptions(section, button, 46, 90, item[1])
-					label(options, item[3], 0, 90, 14, muted, false)
-				end
 				local cross = featureSection(page, "CrosshairSection", 8)
 			local crossButton = localOption(cross, "Crosshair Editor", "Crosshair", "Enabled", 0)
 			local crossOptions = featureOptions(cross, crossButton, 46, 494, "Crosshair Editor")

@@ -327,7 +327,7 @@ return true
 
 test('Utility: visual settings default off, validate booleans and accept legacy files', async () => {
  await checkLuau('visual-settings', utilityFixture + utilityController + `
-for _,key in ipairs({'NoCameraShake','FastMode'}) do
+for _,key in ipairs({'NoCameraShake'}) do
  assert(localSettings.Utility[key]==false)
  localSettings.Utility[key]=nil; assert(utility.Valid(localSettings.Utility))
  for _,bad in ipairs({'true',0,{}}) do localSettings.Utility[key]=bad; assert(not utility.Valid(localSettings.Utility)) end
@@ -365,33 +365,25 @@ return true
 `);
 });
 
-test('Utility: fast mode reduces existing and new effects and restores mixed original states', async () => {
- await checkLuau('fast-mode', visualUtilityFixture + utilityController + `
+test('Utility: removed fast mode settings cannot change rendering', async () => {
+ await checkLuau('removed-fast-mode', visualUtilityFixture + utilityController + `
+assert(localSettings.Utility.FastMode==nil)
 localSettings.Utility.FastMode=true; utility.Update(0)
-assert(not lighting.GlobalShadows and not particle.Enabled and not trail.Enabled and not bloom.Enabled and not part.CastShadow)
-assert(part.CanCollide and part.Transparency==0 and not shakeScript.Disabled and shaker.Stops==0)
-for _,class in ipairs({'Beam','Smoke','Fire','Sparkles'}) do
- local late=visualNode(class,class,{Enabled=true}); world:Add(late); assert(not late.Enabled)
-end
-local lateBloom=visualNode('BloomEffect','LateBloom',{Enabled=true}); lighting:Add(lateBloom); assert(not lateBloom.Enabled)
-particle.Enabled=true; assert(not particle.Enabled)
-local mode=utility.FastModeState; utility.Update(0); assert(utility.FastModeState==mode)
-localSettings.Utility.FastMode=false; utility.Update(0)
-assert(lighting.GlobalShadows and particle.Enabled and not trail.Enabled and bloom.Enabled and part.CastShadow and lateBloom.Enabled)
-particle.Enabled=true; assert(particle.Enabled)
-local after=visualNode('ParticleEmitter','After',{Enabled=true}); world:Add(after); assert(after.Enabled)
+assert(lighting.GlobalShadows and particle.Enabled and bloom.Enabled and part.CastShadow)
+local late=visualNode('ParticleEmitter','Late',{Enabled=true}); world:Add(late); assert(late.Enabled)
+assert(not utility.FastModeState)
 return true
 `);
 });
 
-test('Utility: visual modes combine independently and survive missing characters, then unload cleanly', async () => {
+test('Visual: camera shake survives missing characters and unloads cleanly', async () => {
  await checkLuau('visual-lifecycle', visualUtilityFixture + utilityController + `
-localSettings.Utility.NoCameraShake=true; localSettings.Utility.FastMode=true; utility.Update(0); flush()
-assert(shakeScript.Disabled and not particle.Enabled)
-players.LocalPlayer.Character=nil; local mode=utility.FastModeState; utility.Update(0)
-assert(utility.FastModeState==mode and not particle.Enabled)
+localSettings.Utility.NoCameraShake=true; utility.Update(0); flush()
+assert(shakeScript.Disabled and particle.Enabled)
+players.LocalPlayer.Character=nil; local mode=utility.ShakeMode; utility.Update(0)
+assert(utility.ShakeMode==mode and shakeScript.Disabled and particle.Enabled)
 localSettings.Utility.NoCameraShake=false; utility.Update(0)
-assert(not shakeScript.Disabled and not particle.Enabled)
+assert(not shakeScript.Disabled and particle.Enabled)
 localSettings.Utility.NoCameraShake=true; utility.Update(0); flush()
 gui.Destroying:Fire()
 assert(not shakeScript.Disabled and particle.Enabled and lighting.GlobalShadows)
@@ -1444,14 +1436,14 @@ local utilityPage=body:FindFirstChild('Utility')
 assert(utilityPage and tabs:FindFirstChild('Utility'))
 local pvpButton=utilityPage:FindFirstChild('AutoPvPSection'):FindFirstChild('AutoPvP')
 assert(pvpButton and pvpButton:FindFirstChild('Label').Text=='Auto turn on PvP')
-local shakeButton=utilityPage:FindFirstChild('NoCameraShakeSection'):FindFirstChild('NoCameraShake')
-local fastButton=utilityPage:FindFirstChild('FastModeSection'):FindFirstChild('FastMode')
+local visualPage=body:FindFirstChild('Visuals')
+assert(not utilityPage:FindFirstChild('NoCameraShakeSection'))
+assert(not utilityPage:FindFirstChild('FastModeSection') and not visualPage:FindFirstChild('FastModeSection'))
+local shakeSection=visualPage:FindFirstChild('NoCameraShakeSection')
+local shakeButton=shakeSection:FindFirstChild('NoCameraShake')
 assert(shakeButton:FindFirstChild('Label').Text=='Auto turn Off Camera shake')
-assert(fastButton:FindFirstChild('Label').Text=='Auto fast mode')
-for _,key in ipairs({'NoCameraShake','FastMode'}) do
- local options=utilityPage:FindFirstChild(key..'Section'):FindFirstChild('FeatureOptions')
- assert(not options.Visible); utilityPage:FindFirstChild(key..'Section'):FindFirstChild(key).MouseButton2Click:Fire(); assert(options.Visible)
-end
+local shakeOptions=shakeSection:FindFirstChild('FeatureOptions')
+assert(not shakeOptions.Visible); shakeButton.MouseButton2Click:Fire(); assert(shakeOptions.Visible)
 local crossSection=utilityPage:FindFirstChild('CrosshairSection')
 local crossButton=crossSection:FindFirstChild('Enabled')
 local crossOptions=crossSection:FindFirstChild('FeatureOptions')
@@ -1880,19 +1872,24 @@ encodedValues[tonumber(languageText)].language='en'; loadConfig.Activated:Fire()
 assert(Config.ESP.MaxDistance==3250)
 -- New feature settings round-trip and malformed loads are atomic.
 pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire()
-shakeButton.Activated:Fire(); fastButton.Activated:Fire(); render:Fire(0)
-assert(not lighting.GlobalShadows)
+shakeButton.Activated:Fire(); render:Fire(0)
+assert(lighting.GlobalShadows)
 saveConfig.Activated:Fire()
 local extraText=shared.__OLOConfigs['OLO-config-12345.json']
 local extraSaved=encodedValues[tonumber(extraText)]
 assert(extraSaved.features.Utility.AutoPvP and extraSaved.features.AutoEZ.Enabled)
-assert(extraSaved.features.Utility.NoCameraShake and extraSaved.features.Utility.FastMode)
-shakeButton.Activated:Fire(); fastButton.Activated:Fire(); assert(lighting.GlobalShadows)
+assert(extraSaved.features.Utility.NoCameraShake and extraSaved.features.Utility.FastMode==nil)
+extraSaved.features.Utility.FastMode=true -- Legacy fast mode must be ignored and dropped on save.
+shakeButton.Activated:Fire(); assert(lighting.GlobalShadows)
 assert(extraSaved.features.Crosshair.Enabled and extraSaved.features.Crosshair.Length==17 and not extraSaved.features.Crosshair.Dot)
 pvpButton.Activated:Fire(); ezButton.Activated:Fire(); crossButton.Activated:Fire()
 loadConfig.Activated:Fire(); render:Fire(0); assert(crossOverlay.Enabled and lengthValue.Text=='17')
-assert(not lighting.GlobalShadows)
-for _,key in ipairs({'NoCameraShake','FastMode'}) do
+assert(lighting.GlobalShadows)
+saveConfig.Activated:Fire()
+local migrated=encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])]
+assert(migrated.features.Utility.FastMode==nil and migrated.features.Utility.NoCameraShake)
+extraSaved=migrated
+for _,key in ipairs({'NoCameraShake'}) do
  extraSaved.features.Utility[key]='yes'; Config.ESP.MaxDistance=500
  loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
  extraSaved.features.Utility[key]=true
