@@ -109,6 +109,26 @@ local function mount(playerGui, iconId)
 			end
 		end
 	end
+	-- Animate category Frames themselves, outside their internal list layouts.
+	function ui.Slide(page, visible, direction, instant)
+		local origin = UDim2.fromScale(0, 0)
+		local duration = instant and 0 or 0.3
+		if visible then
+			if not page.Visible then
+				ui.To(page, "Position", UDim2.fromScale(direction, 0), 0)
+			end
+			page.Visible = true
+			ui.To(page, "Position", origin, duration)
+		elseif instant or not page.Visible then
+			ui.To(page, "Position", origin, 0)
+			page.Visible = false
+		else
+			ui.To(page, "Position", UDim2.fromScale(-direction, 0), duration, function()
+				page.Visible = false
+				page.Position = origin
+			end)
+		end
+	end
 	function ui.SetMotion(enabled)
 		ui.Motion = enabled
 		if enabled then return end
@@ -410,7 +430,7 @@ local function mount(playerGui, iconId)
 		Position = UDim2.fromOffset(20, 114), Size = UDim2.new(1, -40, 1, -128),
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
-		ScrollBarImageColor3 = accent,
+		ScrollBarImageColor3 = accent, ClipsDescendants = true,
 	})
 	local runService = game:GetService("RunService")
 
@@ -2058,13 +2078,23 @@ local function mount(playerGui, iconId)
 		end},
 	}
 	local tabs = {}
+	local selectedTab
+	local tabIndicator = create("Frame", nav, {
+		Name = "SlidingIndicator", BackgroundColor3 = accent, BorderSizePixel = 0, ZIndex = 2,
+		Position = UDim2.new(0, 0, 1, -3), Size = UDim2.new(1 / #pages, 0, 0, 3),
+	})
 	local function selectTab(index)
+		if selectedTab == index or not tabs[index] then return end
+		local previous = selectedTab
+		local direction = previous and (index > previous and 1 or -1) or 1
+		selectedTab = index
 		for i, tab in ipairs(tabs) do
 			local active = i == index
-			ui.Show(tab.page, active)
+			-- Only the outgoing and incoming page participate. Retire stale slides on rapid clicks.
+			ui.Slide(tab.page, active, direction, not previous or (not active and i ~= previous))
 			ui.Paint(tab.button, "TextColor3", active and accent or muted)
-			tab.bar.Visible = active
 		end
+		ui.To(tabIndicator, "Position", UDim2.new((index - 1) / #pages, 0, 1, -3), previous and 0.3 or 0)
 		body.CanvasPosition = Vector2.zero
 	end
 	for i, spec in ipairs(pages) do
@@ -2074,15 +2104,12 @@ local function mount(playerGui, iconId)
 			Position = UDim2.fromScale((i - 1) / #pages, 0),
 			BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = false,
 		})
-		local bar = create("Frame", button, {
-			Name = "Underline", BackgroundColor3 = accent, BorderSizePixel = 0,
-			Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 2),
-		})
 		local page = create("Frame", body, {
-			Name = spec.name, BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, spec.height or 114),
+			Name = spec.name, BackgroundTransparency = 1, Visible = false,
+			Size = UDim2.new(1, -6, 0, spec.height or 114),
 		})
 		spec.build(page)
-		tabs[i] = {button = button, bar = bar, page = page}
+		tabs[i] = {button = button, page = page}
 		button.Activated:Connect(function() selectTab(i) end)
 	end
 	selectTab(1)

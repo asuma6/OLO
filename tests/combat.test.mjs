@@ -993,6 +993,56 @@ local function finishTweens()
 end
 `;
 
+test("GUI categories: whole pages and underline slide in both directions without fading", async () => {
+ const navigation = between(main, '\tlocal tabs = {}', '\n\tfor i, spec in ipairs(pages) do');
+ await checkLuau("gui-category-slide", uiFixture + `
+local UDim2={fromScale=function(x,y) return x end,new=function(x,ox,y,oy) return x end}
+local Vector2={zero=0}
+local pages={1,2,3,4,5,6}; local nav={}; local body={CanvasPosition=50}
+local function create(_,_,props) return table.clone(props) end
+` + uiController + navigation + `
+for i=1,6 do tabs[i]={page={Visible=false,Position=0},button={TextColor3=muted}} end
+selectTab(1); assert(tabs[1].page.Visible and tabs[1].page.Position==0)
+selectTab(3)
+assert(tabs[1].page.Visible and tabs[3].page.Visible and tabs[3].page.Position==1)
+assert(ui.Active[tabs[1].page].Position.Goal==-1 and ui.Active[tabs[3].page].Position.Goal==0)
+advanceTweens(0.5)
+assert(tabs[1].page.Position==-0.5 and tabs[3].page.Position==0.5)
+assert(tabIndicator.Position>0 and tabIndicator.Position<2/6)
+local count=#tweenQueue; selectTab(3); assert(#tweenQueue==count)
+finishTweens(); assert(not tabs[1].page.Visible and tabs[3].page.Position==0 and tabIndicator.Position==2/6)
+selectTab(2); assert(tabs[2].page.Position==-1 and ui.Active[tabs[3].page].Position.Goal==1)
+finishTweens(); assert(tabs[2].page.Visible and not tabs[3].page.Visible and body.CanvasPosition==0)
+return true
+`);
+});
+
+test("GUI categories: rapid reversal, stale slides and reduced motion settle to the selected tab", async () => {
+ const navigation = between(main, '\tlocal tabs = {}', '\n\tfor i, spec in ipairs(pages) do');
+ await checkLuau("gui-category-interruption", uiFixture + `
+local UDim2={fromScale=function(x,y) return x end,new=function(x,ox,y,oy) return x end}
+local Vector2={zero=0}
+local pages={1,2,3,4,5,6}; local nav={}; local body={CanvasPosition=50}
+local function create(_,_,props) return table.clone(props) end
+` + uiController + navigation + `
+for i=1,6 do tabs[i]={page={Visible=false,Position=0},button={TextColor3=muted}} end
+selectTab(1); selectTab(2); advanceTweens(0.4)
+local position=tabs[1].page.Position
+selectTab(1); assert(tabs[1].page.Position==position)
+selectTab(4); assert(not tabs[2].page.Visible)
+finishTweens()
+for i,tab in ipairs(tabs) do assert(tab.page.Visible==(i==4) and tab.page.Position==0) end
+assert(tabIndicator.Position==3/6)
+selectTab(6); advanceTweens(0.5); ui.SetMotion(false)
+for i,tab in ipairs(tabs) do assert(tab.page.Visible==(i==6) and tab.page.Position==0) end
+assert(tabIndicator.Position==5/6)
+selectTab(2)
+for i,tab in ipairs(tabs) do assert(tab.page.Visible==(i==2) and tab.page.Position==0) end
+assert(tabIndicator.Position==1/6)
+return true
+`);
+});
+
 test('GUI motion: repeated goals reuse tweens and rapid reversals cancel stale completions', async () => {
  await checkLuau('gui-motion-interruption', uiFixture + uiController + `
 local item={Value=0}; local completions=0
