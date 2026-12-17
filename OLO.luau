@@ -1,31 +1,33 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.32"
+local VERSION = "v0.0.33"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
 	if previous then previous:Destroy() end
 
 	local id = (iconId or ""):match("%d+")
-	local accent = Color3.fromHex("00FFCC")
-	local background = Color3.fromHex("090E0D")
-	local white = Color3.fromHex("F1FAF8")
-	local muted = Color3.fromHex("A0B6B1")
-	local line = Color3.fromHex("243833")
+	local accent = Color3.fromHex("C9AA78")
+	local background = Color3.fromHex("1B1D23")
+	local white = Color3.fromHex("E8E9ED")
+	local muted = Color3.fromHex("AEB3BE")
+	local line = Color3.fromHex("3A3F4A")
 	-- UI motion and semantic themes. Repeated updates reuse goals; interrupted tweens are cancelled.
-	local ui = {Theme = "Mint", Motion = true, Alive = true,
+	local ui = {Theme = "Graphite", Motion = true, Alive = true,
 		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"}),
 		Shown = setmetatable({}, {__mode = "k"}), Fades = setmetatable({}, {__mode = "k"})}
 	ui.Themes = {
+		Graphite = {"C9AA78", "1B1D23", "E8E9ED", "AEB3BE", "3A3F4A", "252830"},
 		Mint = {"00FFCC", "090E0D", "F1FAF8", "A0B6B1", "243833", "101C19"},
 		Ocean = {"70C8FF", "0B1220", "F0F6FF", "A9BBD1", "2B4059", "142238"},
 		Rose = {"FFA8C8", "180F16", "FFF1F7", "C7ABB9", "4C303F", "291B25"},
 		Light = {"006B59", "F5FAF8", "142922", "526B60", "B4C9BE", "E5EFE9"},
 	}
-	ui.Names = {"Mint", "Ocean", "Rose", "Light"}
+	ui.Names = {"Graphite", "Mint", "Ocean", "Rose", "Light"}
 	ui.Service = game:GetService("TweenService")
-	ui.Palette = {accent, background, white, muted, line, Color3.fromHex("101C19")}
+	ui.Palette = {accent, background, white, muted, line, Color3.fromHex("252830")}
+	function ui.Surface() return ui.Palette[6] end
 	function ui.Role(color)
 		for role, value in ipairs(ui.Palette) do if color == value then return role end end
 	end
@@ -234,7 +236,7 @@ local function mount(playerGui, iconId)
 		["Lowest HP"]="体力が少ない順", Auto="自動", ["Auto (Next)"]="自動（次の対象）",
 		["Silent: Standby"]="照準補正: 待機", ["Target: None  |  Standby"]="対象: なし | 待機",
 		["Silent: ACTIVE (Draw Weapon)"]="照準補正: 武器を装備してください", ["Silent: ACTIVE (No Key Needed)"]="照準補正: 有効（キー操作不要）",
-		Theme="テーマ", Mint="ミント", Ocean="オーシャン", Rose="ローズ", Light="ライト",
+		Theme="テーマ", Graphite="グラファイト", ["Control panel"]="コントロールパネル", Mint="ミント", Ocean="オーシャン", Rose="ローズ", Light="ライト",
 		["Smooth animations"]="スムーズなアニメーション",
 		["Wallpaper"]="壁紙", ["Wallpaper Image"]="壁紙画像", Opacity="透過率",
 		["Enter image URL or asset ID"]="画像URLまたはアセットIDを入力", ["Apply"]="適用", ["Clear"]="クリア",
@@ -305,6 +307,9 @@ local function mount(playerGui, iconId)
 		for _, record in ipairs(textRecords) do refreshText(record) end
 	end
 	local function create(class, parent, props)
+		-- Raised controls use a separate semantic surface, not the window ground.
+		if (class == "TextButton" or class == "TextBox") and props.BackgroundColor3 == background
+			and (not parent or parent.Name ~= "Tabs") then props.BackgroundColor3 = ui.Surface() end
 		local item = Instance.new(class)
 		for key, value in pairs(props) do item[key] = value end
 		item.Parent = parent
@@ -313,9 +318,10 @@ local function mount(playerGui, iconId)
 		return item
 	end
 	local function finish(box, radius)
-		create("UICorner", box, {CornerRadius = UDim.new(0, radius)})
-		return create("UIStroke", box, {Color = line, Thickness = 1})
+		create("UICorner", box, {CornerRadius = UDim.new(0, math.min(radius, box.Name == "Window" and 10 or 4))})
+		return create("UIStroke", box, {Color = line, Thickness = 1, Transparency = 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
 	end
+	-- Shared opaque surfaces keep controls legible over optional wallpapers.
 	local function label(parent, value, y, height, size, color, bold)
 		return create("TextLabel", parent, {
 			Name = "Label", Text = value, TextSize = size, TextColor3 = color,
@@ -374,11 +380,15 @@ local function mount(playerGui, iconId)
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
 	local header = create("Frame", panel, {
-		Name = "Header", BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(20, 12), Size = UDim2.new(1, -40, 0, 40),
+		Name = "Header", BackgroundColor3 = ui.Surface(), BorderSizePixel = 0,
+		Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 0, 56),
 	})
-	label(header, "OLO", 0, 40, 24, white, true)
-	local version = label(header, VERSION, 0, 40, 13, accent, false)
+	finish(header, 6)
+	create("UIPadding", header, {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)})
+	label(header, "OLO", 0, 56, 26, white, true)
+	local descriptor = label(header, "Control panel", 0, 56, 13, muted, false)
+	descriptor.Position = UDim2.fromOffset(76, 0); descriptor.Size = UDim2.new(1, -160, 0, 56)
+	local version = label(header, VERSION, 0, 56, 12, accent, true)
 	version.TextXAlignment = Enum.TextXAlignment.Right
 	-- Drag only the launcher or title bar, leaving controls and scrolling independent.
 	local inputService = game:GetService("UserInputService")
@@ -422,12 +432,12 @@ local function mount(playerGui, iconId)
 		for _, connection in ipairs(dragConnections) do connection:Disconnect() end
 	end)
 	local nav = create("Frame", panel, {
-		Name = "Tabs", Position = UDim2.fromOffset(16, 58),
-		Size = UDim2.new(1, -32, 0, 46), BackgroundColor3 = line, BorderSizePixel = 0,
+		Name = "Tabs", Position = UDim2.fromOffset(20, 76),
+		Size = UDim2.new(1, -40, 0, 44), BackgroundColor3 = ui.Surface(), BorderSizePixel = 0,
 	})
 	local body = create("ScrollingFrame", panel, {
 		Name = "Content", BackgroundTransparency = 1, BorderSizePixel = 0,
-		Position = UDim2.fromOffset(20, 114), Size = UDim2.new(1, -40, 1, -128),
+		Position = UDim2.fromOffset(28, 140), Size = UDim2.new(1, -56, 1, -160),
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
 		ScrollBarImageColor3 = accent, ClipsDescendants = true,
@@ -582,7 +592,7 @@ local function mount(playerGui, iconId)
 			ui.Paint(status, "TextColor3", value ~= false and value ~= "Off" and accent or muted)
 			if type(value) == "boolean" then
 				button.AutoButtonColor = false
-				ui.Paint(button, "BackgroundColor3", value and line or background)
+				ui.Paint(button, "BackgroundColor3", value and line or ui.Surface())
 			end
 		end
 		sync()
@@ -1493,7 +1503,7 @@ local function mount(playerGui, iconId)
 			ui.Paint(value, "TextColor3", current ~= false and accent or muted)
 			if type(current) == "boolean" then
 				button.AutoButtonColor = false
-				ui.Paint(button, "BackgroundColor3", current and line or background)
+				ui.Paint(button, "BackgroundColor3", current and line or ui.Surface())
 			end
 		end
 		table.insert(visualControls, sync); sync()
@@ -1586,7 +1596,7 @@ local function mount(playerGui, iconId)
 				if not present[userId] then row:Destroy(); rows[userId] = nil
 				else
 					ui.Paint(row, "TextColor3", userId == selected and accent or white)
-					ui.Paint(row, "BackgroundColor3", userId == selected and line or background)
+					ui.Paint(row, "BackgroundColor3", userId == selected and line or ui.Surface())
 				end
 			end
 			unavailable.Visible = not present[selected]
@@ -1700,7 +1710,7 @@ local function mount(playerGui, iconId)
 			clampPosition(launcher, data.icon.x, data.icon.y)
 			if data.hud then hudMoved = true; clampPosition(hud, data.hud.x, data.hud.y) end
 			ui.SetMotion(data.motion ~= false)
-			ui.SetTheme(data.theme or "Mint")
+			ui.SetTheme(data.theme or "Graphite")
 			if data.language then language = data.language end
 			refreshLanguage()
 			refreshHUD()
@@ -1730,8 +1740,10 @@ local function mount(playerGui, iconId)
 		label(page, "Welcome, " .. localPlayer.DisplayName, 4, 36, 24, white, true)
 		label(page, "@" .. localPlayer.Name, 44, 28, 17, accent, false)
 		label(page, "Account age: " .. tostring(localPlayer.AccountAge) .. " days", 80, 28, 16, muted, false)
-		local stats = create("Frame", page, {Name = "SessionStats", BackgroundTransparency = 1,
-			Position = UDim2.new(0.5, 12, 0, 80), Size = UDim2.new(0.5, -12, 0, 300)})
+		local stats = create("Frame", page, {Name = "SessionStats", BackgroundColor3 = ui.Surface(), BorderSizePixel = 0,
+			Position = UDim2.new(0.5, 12, 0, 80), Size = UDim2.new(0.5, -12, 0, 348)})
+		finish(stats, 8)
+		create("UIPadding", stats, {PaddingLeft = UDim.new(0, 20), PaddingRight = UDim.new(0, 20), PaddingTop = UDim.new(0, 20)})
 		local rows = {}
 		local specs = {{"Session", "Session time"}, {"Level", "Level"}, {"Race", "Race"}, {"Beli", "Money"}, {"Fragments", "Fragments"}}
 		for index, spec in ipairs(specs) do
@@ -1750,7 +1762,7 @@ local function mount(playerGui, iconId)
 		end)
 		local portrait = create("ImageLabel", page, {Name = "AvatarPreview", Image = "",
 			Position = UDim2.fromOffset(0, 188), Size = UDim2.fromOffset(240, 240),
-			BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit})
+			BackgroundColor3 = ui.Surface(), BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit})
 		finish(portrait, 12)
 		local status = label(page, "Loading headshot...", 440, 48, 14, muted, false)
 		status.Name = "AvatarStatus"
@@ -1986,7 +1998,7 @@ local function mount(playerGui, iconId)
 			end
 			selectSlot(1)
 		end},
-		{name = "Settings", title = "Settings", height = 640, build = function(page)
+		{name = "Settings", title = "Settings", height = 730, build = function(page)
 			label(page, "Save / Load Configuration", 4, 36, 24, white, true)
 			local languageButton = create("TextButton", page, {Name = "Language", Text = "Language: English",
 				Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 32),
@@ -2014,9 +2026,9 @@ local function mount(playerGui, iconId)
 					ui.Paint(status, "TextColor3", ok and accent or Color3.fromHex("FF9D9D"))
 				end)
 			end
-			label(page, "Theme", 492, 28, 20, white, true)
+			label(page, "Theme", 600, 28, 20, white, true)
 			local themeButton = create("TextButton", page, {Name = "Theme", Text = ui.Theme,
-				Position = UDim2.fromOffset(0, 528), Size = UDim2.new(0.5, -6, 0, 38),
+				Position = UDim2.fromOffset(0, 638), Size = UDim2.new(0.5, -6, 0, 38),
 				TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium,
 				BackgroundColor3 = background, BorderSizePixel = 0})
 			finish(themeButton, 6)
@@ -2025,7 +2037,7 @@ local function mount(playerGui, iconId)
 				ui.SetTheme(ui.Names[index % #ui.Names + 1])
 			end)
 			local motionButton = create("TextButton", page, {Name = "Animations", Text = "",
-				Position = UDim2.new(0.5, 6, 0, 528), Size = UDim2.new(0.5, -6, 0, 38),
+				Position = UDim2.new(0.5, 6, 0, 638), Size = UDim2.new(0.5, -6, 0, 38),
 				TextSize = 14, TextColor3 = accent, Font = Enum.Font.GothamMedium,
 				BackgroundColor3 = background, BorderSizePixel = 0})
 			finish(motionButton, 6)
@@ -2037,8 +2049,8 @@ local function mount(playerGui, iconId)
 				motionButton.Text = translate("Smooth animations") .. ": " .. (ui.Motion and "ON" or "OFF")
 				ui.Paint(motionButton, "TextColor3", ui.Motion and accent or muted)
 			end)
-			label(page, "Wallpaper", 232, 32, 20, white, true)
-			local wallpaperEnabled = create("TextButton", page, {Name = "WallpaperEnabled", Text = "Wallpaper: OFF", Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 38), TextSize = 16, TextColor3 = muted, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+			label(page, "Wallpaper", 320, 32, 20, white, true)
+			local wallpaperEnabled = create("TextButton", page, {Name = "WallpaperEnabled", Text = "Wallpaper: OFF", Position = UDim2.fromOffset(0, 360), Size = UDim2.new(1, 0, 0, 38), TextSize = 16, TextColor3 = muted, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
 			finish(wallpaperEnabled, 6)
 			wallpaperEnabled.Activated:Connect(function()
 				localSettings.Wallpaper.Enabled = not localSettings.Wallpaper.Enabled
@@ -2046,14 +2058,14 @@ local function mount(playerGui, iconId)
 				ui.Paint(wallpaperEnabled, "TextColor3", localSettings.Wallpaper.Enabled and accent or muted)
 				wallpaper.Visible = localSettings.Wallpaper.Enabled and localSettings.Wallpaper.Image ~= ""
 			end)
-			label(page, "Image URL or Asset ID", 312, 24, 14, muted, false)
-			local wallpaperInput = create("TextBox", page, {Name = "WallpaperInput", Text = "", Position = UDim2.fromOffset(0, 336), Size = UDim2.new(1, 0, 0, 38), TextSize = 14, TextColor3 = white, Font = Enum.Font.Gotham, BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ClearTextOnFocus = false})
+			label(page, "Image URL or Asset ID", 408, 24, 14, muted, false)
+			local wallpaperInput = create("TextBox", page, {Name = "WallpaperInput", Text = "", Position = UDim2.fromOffset(0, 436), Size = UDim2.new(1, 0, 0, 38), TextSize = 14, TextColor3 = white, Font = Enum.Font.Gotham, BackgroundColor3 = ui.Surface(), BorderSizePixel = 0, ClearTextOnFocus = false})
 			finish(wallpaperInput, 6)
-			local wallpaperOpacity = create("TextBox", page, {Name = "WallpaperOpacity", Text = "50", Position = UDim2.fromOffset(0, 384), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 14, TextColor3 = accent, Font = Enum.Font.GothamBold, BackgroundColor3 = Color3.fromHex("101C19"), BorderSizePixel = 0, ClearTextOnFocus = false})
+			local wallpaperOpacity = create("TextBox", page, {Name = "WallpaperOpacity", Text = "50", Position = UDim2.fromOffset(0, 482), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 14, TextColor3 = accent, Font = Enum.Font.GothamBold, BackgroundColor3 = ui.Surface(), BorderSizePixel = 0, ClearTextOnFocus = false})
 			finish(wallpaperOpacity, 6)
-			local wallpaperApply = create("TextButton", page, {Name = "WallpaperApply", Text = "Apply", Position = UDim2.new(0.5, 6, 0, 384), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
+			local wallpaperApply = create("TextButton", page, {Name = "WallpaperApply", Text = "Apply", Position = UDim2.new(0.5, 6, 0, 482), Size = UDim2.new(0.5, -6, 0, 38), TextSize = 16, TextColor3 = accent, Font = Enum.Font.GothamMedium, BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = true})
 			finish(wallpaperApply, 6)
-			local wallpaperStatus = label(page, "", 432, 48, 13, muted, false)
+			local wallpaperStatus = label(page, "", 526, 48, 13, muted, false)
 			wallpaperApply.Activated:Connect(function()
 				local id = (wallpaperInput.Text or ""):match("%d+") or ""
 				local opacity = tonumber(wallpaperOpacity.Text)
@@ -2093,13 +2105,14 @@ local function mount(playerGui, iconId)
 			-- Only the outgoing and incoming page participate. Retire stale slides on rapid clicks.
 			ui.Slide(tab.page, active, direction, not previous or (not active and i ~= previous))
 			ui.Paint(tab.button, "TextColor3", active and accent or muted)
+			ui.Paint(tab.button, "BackgroundColor3", active and ui.Surface() or background)
 		end
 		ui.To(tabIndicator, "Position", UDim2.new((index - 1) / #pages, 0, 1, -3), previous and 0.3 or 0)
 		body.CanvasPosition = Vector2.zero
 	end
 	for i, spec in ipairs(pages) do
 		local button = create("TextButton", nav, {
-			Name = spec.name, Text = spec.title, Font = Enum.Font.GothamMedium, TextSize = 18,
+			Name = spec.name, Text = spec.title, Font = Enum.Font.GothamMedium, TextSize = 15,
 			Size = UDim2.new(1 / #pages, 0, 1, -1),
 			Position = UDim2.fromScale((i - 1) / #pages, 0),
 			BackgroundColor3 = background, BorderSizePixel = 0, AutoButtonColor = false,

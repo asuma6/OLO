@@ -957,7 +957,7 @@ for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
 
 const uiController = between(main, '-- UI motion and semantic themes.', '-- End UI motion and semantic themes.');
 const uiFixture = `
-local accent,background,white,muted,line='00FFCC','090E0D','F1FAF8','A0B6B1','243833'
+local accent,background,white,muted,line='C9AA78','1B1D23','E8E9ED','AEB3BE','3A3F4A'
 local Color3={fromHex=function(hex) return hex end}
 local TweenInfo={new=function(duration,style,direction) return {duration,style,direction} end}
 local Enum={EasingStyle={Quart='Quart'},EasingDirection={Out='Out'},PlaybackState={Completed='Completed'}}
@@ -1074,6 +1074,25 @@ return true
 `);
 });
 
+test('GUI Graphite: default palette, raised surfaces and legacy themes retain semantic roles', async () => {
+ await checkLuau('gui-graphite-surfaces', uiFixture + uiController + `
+assert(ui.Theme=='Graphite' and ui.Names[1]=='Graphite')
+assert(ui.Surface()=='252830' and accent=='C9AA78')
+local header={BackgroundColor3=ui.Surface()}
+local control={BackgroundColor3=line,TextColor3=accent}
+ui.Track(header,{BackgroundColor3=ui.Surface()})
+ui.Track(control,{BackgroundColor3=line,TextColor3=accent})
+for _,name in ipairs(ui.Names) do
+ assert(ui.SetTheme(name)); finishTweens()
+ assert(header.BackgroundColor3==ui.Surface())
+ assert(control.BackgroundColor3==line and control.TextColor3==accent)
+end
+ui.SetTheme('Graphite'); finishTweens()
+assert(header.BackgroundColor3=='252830' and control.BackgroundColor3=='3A3F4A')
+return true
+`);
+});
+
 test('GUI motion: tab changes fade the selected page and reduced motion completes immediately', async () => {
  await checkLuau('gui-tab-motion', uiFixture + uiController + `
 local function page()
@@ -1122,8 +1141,8 @@ return true
 
 test('GUI motion: scrolling pages use Frames and toggle backgrounds share the tween path', () => {
  assert.doesNotMatch(main, /create\("CanvasGroup"/);
- assert.match(main, /ui\.Paint\(button, "BackgroundColor3", value and line or background\)/);
- assert.match(main, /ui\.Paint\(button, "BackgroundColor3", current and line or background\)/);
+ assert.match(main, /ui\.Paint\(button, "BackgroundColor3", value and line or ui\.Surface\(\)\)/);
+ assert.match(main, /ui\.Paint\(button, "BackgroundColor3", current and line or ui\.Surface\(\)\)/);
 });
 
 test('GUI motion: disabling midway settles layout and executes final visibility callbacks', async () => {
@@ -1645,11 +1664,20 @@ local visual=body:FindFirstChild('Visuals'):FindFirstChild('ESPSection')
 local combatPage=body:FindFirstChild('Combat'):FindFirstChild('AimSection')
 local tabs=panel:FindFirstChild('Tabs')
 assert(panel.Size[2]==900 and panel.Size[4]==680)
+-- The stronger shell and control hierarchy are mounted from the real GUI source.
+assert(panel:FindFirstChildOfClass('UICorner').CornerRadius[2]==10)
+assert(panel:FindFirstChild('Header').BackgroundColor3=='252830')
+assert(panel:FindFirstChild('Header'):FindFirstChildOfClass('UIStroke').ApplyStrokeMode=='Border')
+assert(tabs:FindFirstChild('Home').BackgroundColor3=='252830')
+assert(tabs:FindFirstChild('Utility').TextSize==15)
+assert(body.Position.Y.Offset==140)
 assert(tabs:FindFirstChild('Home').Text=='Home' and tabs:FindFirstChild('Settings').Text=='Settings')
 local home=body:FindFirstChild('Home')
 assert(home:FindFirstChild('AvatarPreview').ClassName=='ImageLabel')
 local stats=home:FindFirstChild('SessionStats')
 assert(stats.Position.X.Scale==0.5 and stats.Size.X.Scale==0.5)
+assert(stats.BackgroundColor3=='252830' and stats.Size.Y.Offset==348)
+assert(stats:FindFirstChildOfClass('UIPadding').PaddingLeft[2]==20)
 assert(stats:FindFirstChild('Session').Text=='Session time: 00:00:00')
 assert(stats:FindFirstChild('Level').Text=='Level: unavailable')
 for _,node in ipairs(home:GetDescendants()) do
@@ -1812,7 +1840,7 @@ local farRow=targetList:FindFirstChild('Target_200')
 assert(farRow.Text=='遠い人 (@Far)' and targetList:FindFirstChild('Target_400'))
 farRow.Activated:Fire(); assert(firstRoot.CanCollide)
 render:Fire(1/60); assert(followVelocity().VectorVelocity.X==90 and followVelocity().VectorVelocity.Y==0)
-assert(farRow.TextColor3=='00FFCC')
+assert(farRow.TextColor3=='C9AA78')
 -- Missing/dead selected players stop instead of silently chasing someone else.
 farChar:FindFirstChildOfClass('Humanoid').Health=0
 render:Fire(1/60); assert(not followVelocity() and firstRoot.CanCollide)
@@ -2205,7 +2233,7 @@ targetList:FindFirstChild('Target_0').Activated:Fire()
 followButton.Activated:Fire(); followSpeed.Text='30'; followSpeed.FocusLost:Fire()
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='90' and speed.Text=='120')
-assert(targetList:FindFirstChild('Target_300').TextColor3=='00FFCC')
+assert(targetList:FindFirstChild('Target_300').TextColor3=='C9AA78')
 followSaved.features.AutoFollow.Speed=400; loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='400' and speed.Text=='120')
 saveConfig.Activated:Fire()
@@ -2223,7 +2251,7 @@ end
 -- Older AutoFollow configurations without a target retain nearest-player behavior.
 followSaved.features.AutoFollow.TargetUserId=nil
 loadConfig.Activated:Fire(); render:Fire(1/60)
-assert(targetList:FindFirstChild('Target_0').TextColor3=='00FFCC')
+assert(targetList:FindFirstChild('Target_0').TextColor3=='C9AA78')
 Config.ESP.MaxDistance=500
 followSaved.features.AutoFollow.Enabled='true'
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
@@ -2237,11 +2265,15 @@ currentText=shared.__OLOConfigs['OLO-config-12345.json']
 local settingsPage=body:FindFirstChild('Settings')
 local themeButton=settingsPage:FindFirstChild('Theme')
 local animations=settingsPage:FindFirstChild('Animations')
-assert(themeButton and animations and panel.BackgroundColor3=='090E0D')
-for _,hex in ipairs({'0B1220','180F16','F5FAF8','090E0D'}) do
+assert(themeButton and animations and panel.BackgroundColor3=='1B1D23')
+assert(settingsPage:FindFirstChild('WallpaperEnabled').BackgroundColor3=='252830')
+assert(settingsPage:FindFirstChild('ConfigStatus').Position.Y.Offset+80 < settingsPage:FindFirstChild('WallpaperEnabled').Position.Y.Offset)
+assert(themeButton.Position.Y.Offset==638)
+assert(themeButton.Text=='Graphite')
+for _,hex in ipairs({'090E0D','0B1220','180F16','F5FAF8','1B1D23'}) do
  themeButton.Activated:Fire(); render:Fire(0); assert(panel.BackgroundColor3==hex)
 end
-themeButton.Activated:Fire(); animations.Activated:Fire(); render:Fire(0)
+themeButton.Activated:Fire(); themeButton.Activated:Fire(); animations.Activated:Fire(); render:Fire(0)
 saveConfig.Activated:Fire()
 local appearanceText=shared.__OLOConfigs['OLO-config-12345.json']
 local appearance=encodedValues[tonumber(appearanceText)]
@@ -2249,13 +2281,17 @@ assert(appearance.theme=='Ocean' and appearance.motion==false and not appearance
 themeButton.Activated:Fire(); loadConfig.Activated:Fire(); render:Fire(0)
 assert(panel.BackgroundColor3=='0B1220' and animations.Text=='Smooth animations: OFF')
 local before=tweenCount; themeButton.Activated:Fire(); render:Fire(0); assert(tweenCount==before)
+-- The new default also round-trips explicitly, not just through legacy fallback.
+appearance.theme='Graphite'; loadConfig.Activated:Fire(); render:Fire(0)
+assert(panel.BackgroundColor3=='1B1D23' and panel:FindFirstChild('Header').BackgroundColor3=='252830')
+assert(themeButton.Text=='Graphite')
 appearance.theme='invalid'; Config.ESP.MaxDistance=500
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 appearance.theme='Ocean'; appearance.motion='yes'
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
 appearance.theme=nil; appearance.motion=nil; appearance.features.AutoBounty={Enabled=true,Hop=true}
 loadConfig.Activated:Fire(); render:Fire(0)
-assert(panel.BackgroundColor3=='090E0D')
+assert(panel.BackgroundColor3=='1B1D23')
 saveConfig.Activated:Fire()
 assert(not encodedValues[tonumber(shared.__OLOConfigs['OLO-config-12345.json'])].features.AutoBounty)
 shared.__OLOConfigs['OLO-config-12345.json']=currentText
