@@ -1,14 +1,14 @@
 -- Client-side LocalScript. Set the Roblox image asset ID here.
 local ICON_ID = "139314298804692"
 
-local VERSION = "v0.0.34"
+local VERSION = "v0.0.35"
 
 local function mount(playerGui, iconId)
 	local previous = playerGui:FindFirstChild("OLO")
 	if previous then previous:Destroy() end
 
 	local id = (iconId or ""):match("%d+")
-	local accent = Color3.fromHex("C9AA78")
+	local accent = Color3.fromHex("01FED7")
 	local background = Color3.fromHex("1B1D23")
 	local white = Color3.fromHex("E8E9ED")
 	local muted = Color3.fromHex("AEB3BE")
@@ -18,7 +18,7 @@ local function mount(playerGui, iconId)
 		Active = setmetatable({}, {__mode = "k"}), Bindings = setmetatable({}, {__mode = "k"}),
 		Shown = setmetatable({}, {__mode = "k"}), Fades = setmetatable({}, {__mode = "k"})}
 	ui.Themes = {
-		Graphite = {"C9AA78", "1B1D23", "E8E9ED", "AEB3BE", "3A3F4A", "252830"},
+		Graphite = {"01FED7", "1B1D23", "E8E9ED", "AEB3BE", "3A3F4A", "252830"},
 		Mint = {"00FFCC", "090E0D", "F1FAF8", "A0B6B1", "243833", "101C19"},
 		Ocean = {"70C8FF", "0B1220", "F0F6FF", "A9BBD1", "2B4059", "142238"},
 		Rose = {"FFA8C8", "180F16", "FFF1F7", "C7ABB9", "4C303F", "291B25"},
@@ -2140,7 +2140,12 @@ local function mount(playerGui, iconId)
 	-- Execute splash: procedural logo assembly on a full-screen loading overlay.
 	local function playStartup()
 		if not ui.Alive or not ui.Motion then return end
-		local splash = create("Frame", gui, {Name = "ExecuteSplash", BackgroundColor3 = background,
+		-- Separate viewport layer: the main GUI intentionally retains safe insets for its controls.
+		local loadingGui = create("ScreenGui", playerGui, {Name = "OLOLoading", ResetOnSpawn = false,
+			IgnoreGuiInset = true, ScreenInsets = Enum.ScreenInsets.None, ClipToDeviceSafeArea = false,
+			DisplayOrder = 100, ZIndexBehavior = Enum.ZIndexBehavior.Sibling})
+		local cleanup = gui.Destroying:Once(function() loadingGui:Destroy() end)
+		local splash = create("Frame", loadingGui, {Name = "ExecuteSplash", BackgroundColor3 = background,
 			BackgroundTransparency = 0, BorderSizePixel = 0,
 			Size = UDim2.fromScale(1, 1), ZIndex = 100, Active = true})
 		local card = create("Frame", splash, {Name = "LogoStage", AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2175,7 +2180,7 @@ local function mount(playerGui, iconId)
 				if item:IsA("TextLabel") then ui.To(item, "TextTransparency", 1, 0.3) end
 				if item:IsA("GuiObject") then ui.To(item, "BackgroundTransparency", 1, 0.3) end
 			end
-			ui.To(splash, "BackgroundTransparency", 1, 0.3, function() splash:Destroy() end)
+			ui.To(splash, "BackgroundTransparency", 1, 0.3, function() cleanup:Disconnect(); loadingGui:Destroy() end)
 		end
 		local function drawStroke(index)
 			if not ui.Alive then return end

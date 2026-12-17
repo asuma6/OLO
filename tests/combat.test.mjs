@@ -957,7 +957,7 @@ for (const [name, source] of [['OLO', main], ['DeltaCombat', vendor]]) {
 
 const uiController = between(main, '-- UI motion and semantic themes.', '-- End UI motion and semantic themes.');
 const uiFixture = `
-local accent,background,white,muted,line='C9AA78','1B1D23','E8E9ED','AEB3BE','3A3F4A'
+local accent,background,white,muted,line='01FED7','1B1D23','E8E9ED','AEB3BE','3A3F4A'
 local Color3={fromHex=function(hex) return hex end}
 local TweenInfo={new=function(duration,style,direction) return {duration,style,direction} end}
 local Enum={EasingStyle={Quart='Quart'},EasingDirection={Out='Out'},PlaybackState={Completed='Completed'}}
@@ -995,7 +995,14 @@ end
 
 const startupController = between(main, '-- Execute splash:', '-- End Execute splash.');
 const startupFixture = uiFixture + uiController + `
-local gui={children={}}
+local playerGui={children={}}
+local destroying={}
+local gui={children={},Destroying={Once=function(_,fn)
+ destroying.fn=fn
+ return {Disconnect=function() destroying.fn=nil end}
+end}}
+Enum.ScreenInsets={None='None'}
+Enum.ZIndexBehavior={Sibling='Sibling'}
 local Vector2={new=function(x,y) return {X=x,Y=y} end}
 local UDim2={fromScale=function(x,y) return x end,fromOffset=function(x,y) return x*10000+y end,new=function(x,ox,y,oy) return x end}
 Enum.Font={GothamBold='Bold',GothamMedium='Medium'}
@@ -1006,7 +1013,7 @@ local function create(class,parent,props)
  function item:GetDescendants()
   local result={}; for _,child in ipairs(self.children) do table.insert(result,child); for _,desc in ipairs(child:GetDescendants()) do table.insert(result,desc) end end; return result
  end
- function item:Destroy() self.destroyed=true end
+ function item:Destroy() self.destroyed=true; for _,child in ipairs(self.children) do child:Destroy() end end
  if parent then table.insert(parent.children,item) end
  ui.Track(item,props); return item
 end
@@ -1016,7 +1023,11 @@ local function finish(card) return create('UIStroke',card,{Transparency=0.35}) e
 test('Execute loading: full-screen overlay assembles ten logo strokes before dismissal', async () => {
  await checkLuau('execute-loading', startupFixture + `
 playStartup()
-local splash=gui.children[1]; local card=splash.children[1]
+local loading=playerGui.children[1]
+assert(loading.Name=='OLOLoading' and loading.IgnoreGuiInset and loading.ScreenInsets=='None')
+assert(loading.ClipToDeviceSafeArea==false and loading.DisplayOrder==100 and loading.ZIndexBehavior=='Sibling')
+assert(#gui.children==0)
+local splash=loading.children[1]; local card=splash.children[1]
 assert(splash.Name=='ExecuteSplash' and splash.Active and splash.BackgroundTransparency==0)
 local logo,caption,track
 for _,child in ipairs(card.children) do
@@ -1035,18 +1046,19 @@ for i=1,9 do
 end
 finishTweens(); assert(caption.Text=='Ready' and not splash.destroyed)
 finishTweens(); assert(not splash.destroyed)
-finishTweens(); assert(splash.destroyed)
+finishTweens(); assert(splash.destroyed and loading.destroyed and destroying.fn==nil)
 return true
 `);
 });
 test('Execute loading: reduced motion skips overlay and unload cancels stroke chain', async () => {
  await checkLuau('execute-loading-cleanup', startupFixture + `
-ui.SetMotion(false); playStartup(); assert(#gui.children==0)
-ui.SetMotion(true); playStartup(); local splash=gui.children[1]
-ui.Stop(); finishTweens()
+ui.SetMotion(false); playStartup(); assert(#playerGui.children==0)
+ui.SetMotion(true); playStartup(); local loading=playerGui.children[1]
+ui.Stop(); destroying.fn(); finishTweens()
+assert(loading.destroyed and loading.children[1].destroyed)
 for _,record in ipairs(tweenQueue) do assert(record.Cancelled) end
 local count=#tweenQueue; finishTweens(); assert(#tweenQueue==count)
-playStartup(); assert(#gui.children==1)
+playStartup(); assert(#playerGui.children==1)
 return true
 `);
 });
@@ -1136,7 +1148,7 @@ return true
 test('GUI Graphite: default palette, raised surfaces and legacy themes retain semantic roles', async () => {
  await checkLuau('gui-graphite-surfaces', uiFixture + uiController + `
 assert(ui.Theme=='Graphite' and ui.Names[1]=='Graphite')
-assert(ui.Surface()=='252830' and accent=='C9AA78')
+assert(ui.Surface()=='252830' and accent=='01FED7')
 local header={BackgroundColor3=ui.Surface()}
 local control={BackgroundColor3=line,TextColor3=accent}
 ui.Track(header,{BackgroundColor3=ui.Surface()})
@@ -1575,7 +1587,12 @@ local function signal()
  return {Connect=function(_,fn)
   local slot={fn=fn}; table.insert(handlers,slot)
   return {Disconnect=function() slot.fn=nil end}
- end, Fire=function(_,...) for _,slot in ipairs(handlers) do if slot.fn then slot.fn(...) end end end}
+ end, Once=function(_,fn)
+  local slot={fn=fn,once=true}; table.insert(handlers,slot)
+  return {Disconnect=function() slot.fn=nil end}
+ end, Fire=function(_,...) for _,slot in ipairs(handlers) do if slot.fn then
+  local fn=slot.fn; if slot.once then slot.fn=nil end; fn(...)
+ end end end}
 end
 local nodes={}
 local Instance={new=function(class)
@@ -1899,7 +1916,7 @@ local farRow=targetList:FindFirstChild('Target_200')
 assert(farRow.Text=='遠い人 (@Far)' and targetList:FindFirstChild('Target_400'))
 farRow.Activated:Fire(); assert(firstRoot.CanCollide)
 render:Fire(1/60); assert(followVelocity().VectorVelocity.X==90 and followVelocity().VectorVelocity.Y==0)
-assert(farRow.TextColor3=='C9AA78')
+assert(farRow.TextColor3=='01FED7')
 -- Missing/dead selected players stop instead of silently chasing someone else.
 farChar:FindFirstChildOfClass('Humanoid').Health=0
 render:Fire(1/60); assert(not followVelocity() and firstRoot.CanCollide)
@@ -2292,7 +2309,7 @@ targetList:FindFirstChild('Target_0').Activated:Fire()
 followButton.Activated:Fire(); followSpeed.Text='30'; followSpeed.FocusLost:Fire()
 loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='90' and speed.Text=='120')
-assert(targetList:FindFirstChild('Target_300').TextColor3=='C9AA78')
+assert(targetList:FindFirstChild('Target_300').TextColor3=='01FED7')
 followSaved.features.AutoFollow.Speed=400; loadConfig.Activated:Fire(); render:Fire(1/60)
 assert(followSpeed.Text=='400' and speed.Text=='120')
 saveConfig.Activated:Fire()
@@ -2310,7 +2327,7 @@ end
 -- Older AutoFollow configurations without a target retain nearest-player behavior.
 followSaved.features.AutoFollow.TargetUserId=nil
 loadConfig.Activated:Fire(); render:Fire(1/60)
-assert(targetList:FindFirstChild('Target_0').TextColor3=='C9AA78')
+assert(targetList:FindFirstChild('Target_0').TextColor3=='01FED7')
 Config.ESP.MaxDistance=500
 followSaved.features.AutoFollow.Enabled='true'
 loadConfig.Activated:Fire(); assert(Config.ESP.MaxDistance==500)
